@@ -127,6 +127,9 @@ class MpvPlayerAdapter(
 
     private fun InternalState.isInReadyState(): Boolean = this == InternalState.READY || this == InternalState.PLAYING || this == InternalState.PAUSED
 
+    // Based on Joseo b3f1ee3: per-handle volume-gain normalization for Desktop/Windows.
+    private val evenVolume = EvenVolume(coroutineScope, dataStoreManager, streamRepository, ::forEachLiveHandle)
+
     /**
      * Whether anything shows the video of the playing track, told by a process that draws none itself (the server of the
      * Rust app). A handle takes some 40 MB to decode one. Null for a process that does, where nobody tells.
@@ -137,6 +140,7 @@ class MpvPlayerAdapter(
         if (MpvLibrary.INSTANCE == null) {
             Logger.e(TAG, "libmpv not available — playback will fail until mpv is installed.")
         }
+        evenVolume.start()
 
         // A precached track holds the link it was opened with, direct or through StreamRelay as the
         // settings were then, and keeps using it for every later read: after a change of proxy, Secure
@@ -2059,6 +2063,7 @@ class MpvPlayerAdapter(
                     _currentVideoFrames.value = player.videoFrames
                     setupPlayerEventsInternal(player)
                     player.applyPlaybackLevels()
+                    evenVolume.apply(player, videoId)
 
                     if (cachedPrecache != null) {
                         // The precached handle already has the file loaded and held paused;

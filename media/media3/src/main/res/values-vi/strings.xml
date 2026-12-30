@@ -26,13 +26,16 @@
     </plurals>
     <string name="car_queue">Sắp phát</string>
     <string name="car_queue_empty">Danh sách phát đang trống</string>
+    <string name="car_search_hint">Tìm bài hát</string>
+    <string name="car_no_results">Không có kết quả</string>
+    <string name="car_nothing_to_show">Không có nội dung để hiển thị</string>
     <string name="car_queue_previous">Trang trước</string>
     <string name="car_queue_next">Trang sau</string>
     <string name="car_now_playing">Đang phát: %1$s</string>
     <string name="pinned">Đã ghim</string>
     <string name="quick_add">Thêm nhanh</string>
     <string name="quick_add_done">Đã thêm vào %1$s</string>
-    <string name="quick_add_not_set">Chọn danh sách phát để thêm nhanh trong Cài đặt Android Auto của SimpMusic</string>
+    <string name="quick_add_not_set">Chọn danh sách phát để thêm nhanh trong Cài đặt Android Auto của AG Player</string>
     <string name="quick_add_failed">Không thể thêm bài hát này</string>
     <string name="nothing_playing">Không có bài hát nào đang phát</string>
 </resources>

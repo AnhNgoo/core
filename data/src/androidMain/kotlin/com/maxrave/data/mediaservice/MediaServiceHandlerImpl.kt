@@ -932,8 +932,9 @@ internal class MediaServiceHandlerImpl(
     }
 
     private fun updateNextPreviousTrackAvailability() {
-        _controlState.value =
-            _controlState.value.copy(
+        // Based on Joseo 93d0e74: atomic update avoids writing back stale play state from another thread.
+        _controlState.update {
+            it.copy(
                 isNextAvailable = player.hasNextMediaItem(),
                 // On the first track of the queue Previous restarts it, so the button stays usable there,
                 // except under Repeat All in a radio or a mix, where it would wrap round to the end of a
@@ -946,6 +947,7 @@ internal class MediaServiceHandlerImpl(
                                 queueData.value.data.neverEnds
                         ),
             )
+        }
     }
 
     private fun addMediaItemNotSet(
@@ -1608,21 +1610,34 @@ internal class MediaServiceHandlerImpl(
 
     private suspend fun loadRelated(videoId: String, source: QueueSource) {
         continuationSource = source
-        songRepository.getRelatedData(videoId).collect { response ->
-            currentCoroutineContext().ensureActive()
-            when (response) {
-                is Resource.Success -> {
-                    loadMoreCatalog(response.data?.first.orEmpty(), source)
-                    currentCoroutineContext().ensureActive()
-                    _queueData.update { it.copy(data = it.data.copy(continuation = response.data?.second)) }
-                }
+        // Based on Joseo 93d0e74: retry up to 3 times so a transient failure never leaves Next dead.
+        for (attempt in 1..RELATED_TRIES) {
+            var arrived = false
+            var failed = false
+            songRepository.getRelatedData(videoId).collect { response ->
+                currentCoroutineContext().ensureActive()
+                when (response) {
+                    is Resource.Success -> {
+                        arrived = !response.data?.first.isNullOrEmpty()
+                        loadMoreCatalog(response.data?.first.orEmpty(), source)
+                        currentCoroutineContext().ensureActive()
+                        _queueData.update { it.copy(data = it.data.copy(continuation = response.data?.second)) }
+                    }
 
-                is Resource.Error -> {
-                    Logger.d(TAG, "getRelated: ${response.message}")
+                    is Resource.Error -> {
+                        failed = true
+                        Logger.d(TAG, "getRelated (attempt $attempt/$RELATED_TRIES): ${response.message}")
+                    }
+                }
+            }
+            if (arrived || !failed || attempt == RELATED_TRIES) {
+                if (!arrived) {
                     _queueData.update { it.copy(data = it.data.copy(continuation = null)) }
                     finishQueueLoad()
                 }
+                return
             }
+            delay(RELATED_WAIT_MS)
         }
     }
 
@@ -2377,7 +2392,8 @@ internal class MediaServiceHandlerImpl(
         }
         if (!nearEnd) return
         if (data.continuation != null || data.playlistId == REPLAY_MIX_PLAYLIST_ID ||
-            ((data.isRadio || player.repeatMode != PlayerConstants.REPEAT_MODE_ALL) &&
+            data.isRadio ||
+            (player.repeatMode != PlayerConstants.REPEAT_MODE_ALL &&
                 runBlocking { dataStoreManager.endlessQueue.first() == TRUE })
         ) {
             loadMore()
@@ -2696,3 +2712,6 @@ private fun isAppInForeground(): Boolean {
     ActivityManager.getMyMemoryState(appProcessInfo)
     return appProcessInfo.importance == RunningAppProcessInfo.IMPORTANCE_FOREGROUND
 }
+
+private const val RELATED_TRIES = 3
+private const val RELATED_WAIT_MS = 3_000L

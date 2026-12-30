@@ -2,6 +2,9 @@
 <resources>
     <string name="car_queue">Up next</string>
     <string name="car_queue_empty">Queue is empty</string>
+    <string name="car_search_hint">Search songs</string>
+    <string name="car_no_results">No results</string>
+    <string name="car_nothing_to_show">Nothing to show</string>
     <string name="car_queue_previous">Previous page</string>
     <string name="car_queue_next">Next page</string>
     <string name="car_now_playing">Playing: %1$s</string>

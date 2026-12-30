@@ -965,7 +965,8 @@ class Ytmusic {
         countryCode: String? = null,
         setLogin: Boolean = false,
     ) = httpClient.post("browse") {
-        ytClient(client, if (setLogin) true else cookie != "" && cookie != null, isUsingReferer = false)
+        val useLogin = setLogin || !cookie.isNullOrBlank()
+        ytClient(client, setLogin = useLogin, isUsingReferer = useLogin)
 
         if (continuation != null && browseId != null) {
             setBody(
@@ -1524,14 +1525,17 @@ class Ytmusic {
             // cannot mark a successful retry as failed.
             lastException = null
 
-            if (attempt > 0) {
-                try {
-                    if (fileSystem.exists(path)) {
-                        fileSystem.delete(path)
-                    }
-                } catch (e: IOException) {
-                    e.printStackTrace()
+            // Delete any stale target file before every attempt, including attempt 0
+            // (prevents writing through an existing file or hard-link; from Musikku 5207bdc).
+            try {
+                if (fileSystem.exists(path)) {
+                    fileSystem.delete(path)
                 }
+            } catch (e: IOException) {
+                e.printStackTrace()
+            }
+
+            if (attempt > 0) {
                 downloadedBytes = 0L
                 val delayMs = (500L * (1 shl (attempt - 1))).coerceAtMost(10000L)
                 Logger.d(TAG, "Retry attempt $attempt after ${delayMs}ms delay")

@@ -54,4 +54,17 @@ class SapisidAuthTest {
     fun returnsNullWhenNoSapisidCookiesExist() {
         assertNull(buildSapisidAuthorization(mapOf("VISITOR_INFO1_LIVE" to "abc", "PREF" to "tz=UTC"), 1_763_865_600L))
     }
+
+    @Test
+    fun parseCookieStringHandlesMissingSpacesAndBase64Equals() {
+        val parsed =
+            com.maxrave.kotlinytmusicscraper.utils.parseCookieString(
+                "CONSISTENCY=abc==;__Secure-3PAPISID=tok3p; SAPISID=tok0; bad_entry; ",
+            )
+        assertEquals("abc==", parsed["CONSISTENCY"])
+        assertEquals("tok3p", parsed["__Secure-3PAPISID"])
+        assertEquals("tok0", parsed["SAPISID"])
+        assertEquals(3, parsed.size)
+        assertNotNull(buildSapisidAuthorization(parsed, 1_763_865_600L))
+    }
 }

@@ -749,6 +749,16 @@ class MpvPlayer private constructor(
     // and leaving the device on a combination neither of them intended.
     private val volumeLock = Any()
 
+    // Based on Joseo b3f1ee3: per-handle gain applied independently of user/crossfade/sleep volume.
+    @Volatile
+    internal var songId: String? = null
+
+    internal fun setGain(db: Double) {
+        synchronized(volumeLock) {
+            if (!isReleased) setPropertyDouble("volume-gain", db)
+        }
+    }
+
     @Volatile
     private var masterPercent = 100
 

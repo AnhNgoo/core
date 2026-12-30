@@ -33,11 +33,12 @@ internal expect fun currentEpochSecond(): Long
 
 fun parseCookieString(cookie: String): Map<String, String> =
     cookie
-        .split("; ")
-        .filter { it.isNotEmpty() }
+        .split(';')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && '=' in it }
         .associate {
-            val (key, value) = it.split("=")
-            key to value
+            val parts = it.split('=', limit = 2)
+            parts[0].trim() to parts[1].trim()
         }
 
 fun String.parseTime(): Int? {

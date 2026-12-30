@@ -60,9 +60,10 @@ internal class QueueCarScreen(
     private val handler: MediaPlayerHandler by inject()
     private val screenScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val bitmapLoader = CoilBitmapLoader(carContext, screenScope)
-    private val artwork = mutableMapOf<String, CarIcon>()
+    private var artwork = mutableMapOf<String, CarIcon>()
     private val loadingArtwork = mutableSetOf<String>()
     private var page = 0
+    private var lastTrackIds: List<String> = emptyList()
 
     init {
         lifecycle.addObserver(
@@ -74,9 +75,13 @@ internal class QueueCarScreen(
         )
         screenScope.launch {
             handler.queueData.collect {
-                page = 0
+                val trackIds = it?.data?.listTracks.orEmpty().map { track -> track.videoId }
+                if (trackIds != lastTrackIds) {
+                    lastTrackIds = trackIds
+                    page = 0
+                }
                 // Images are keyed by video ID; bound the cache to the live queue.
-                artwork.keys.retainAll(it?.data?.listTracks.orEmpty().map { track -> track.videoId }.toSet())
+                artwork.keys.retainAll(trackIds.toSet())
                 invalidate()
             }
         }

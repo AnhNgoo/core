@@ -290,12 +290,11 @@ class Ytmusic {
                 val cookie = customCookie ?: this@Ytmusic.cookie
                 cookie?.let { cookie ->
                     append("Cookie", cookie)
-                    if ("SAPISID" !in cookieMap || "__Secure-3PAPISID" !in cookieMap) return@let
-                    val currentTime = now().toInstant(TimeZone.currentSystemDefault()).epochSeconds / 1000
-                    val sapisidCookie = cookieMap["SAPISID"] ?: cookieMap["__Secure-3PAPISID"]
-                    val sapisidHash = sha1("$currentTime $sapisidCookie https://music.youtube.com")
-                    Logger.d(TAG, "SAPI SID Hash: SAPISIDHASH ${currentTime}_$sapisidHash")
-                    append("Authorization", "SAPISIDHASH ${currentTime}_$sapisidHash")
+                    val authCookies = if (customCookie != null) parseCookieString(cookie) else cookieMap
+                    buildSapisidAuthorization(
+                        authCookies,
+                        now().toInstant(TimeZone.currentSystemDefault()).epochSeconds,
+                    )?.let { append("Authorization", it) }
                 }
             }
         }
@@ -305,13 +304,11 @@ class Ytmusic {
 
     @OptIn(ExperimentalTime::class)
     internal fun getAuthorizationHeader(): String? =
-        cookie?.let { cookie ->
-            if ("SAPISID" !in cookieMap || "__Secure-3PAPISID" !in cookieMap) null
-            val currentTime = now().toInstant(TimeZone.currentSystemDefault()).epochSeconds / 1000
-            val sapisidCookie = cookieMap["SAPISID"] ?: cookieMap["__Secure-3PAPISID"]
-            val sapisidHash = sha1("$currentTime $sapisidCookie https://music.youtube.com")
-            Logger.d(TAG, "SAPI SID Hash: SAPISIDHASH ${currentTime}_$sapisidHash")
-            "SAPISIDHASH ${currentTime}_$sapisidHash"
+        cookie?.let {
+            buildSapisidAuthorization(
+                cookieMap,
+                now().toInstant(TimeZone.currentSystemDefault()).epochSeconds,
+            )
         }
 
     fun getNewPipePlayer(videoId: String): List<Pair<Int, String>> = extractor.newPipePlayer(videoId)
@@ -1189,10 +1186,10 @@ class Ytmusic {
             set("X-Goog-Authuser", authUser.toString())
             if (pageId == null) remove("X-Goog-Pageid") else set("X-Goog-Pageid", pageId)
             set("Cookie", cookie)
-            (cookies["SAPISID"] ?: cookies["__Secure-3PAPISID"])?.let { sapisid ->
-                val currentTime = now().toInstant(TimeZone.currentSystemDefault()).epochSeconds / 1000
-                set("Authorization", "SAPISIDHASH ${currentTime}_${sha1("$currentTime $sapisid https://music.youtube.com")}")
-            }
+            buildSapisidAuthorization(
+                cookies,
+                now().toInstant(TimeZone.currentSystemDefault()).epochSeconds,
+            )?.let { set("Authorization", it) }
         }
         setBody(AccountMenuBody(client.toContext(locale, visitorData)))
     }
@@ -1522,6 +1519,10 @@ class Ytmusic {
 
         repeat(maxRetries + 1) { attempt ->
             if (jobDone == 1) return@repeat
+
+            // An attempt is judged on its own outcome so a prior failed HEAD/attempt
+            // cannot mark a successful retry as failed.
+            lastException = null
 
             if (attempt > 0) {
                 try {

@@ -23,6 +23,9 @@ import androidx.media3.datasource.HttpDataSource
 import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioDeviceInfo
+import android.net.ConnectivityManager
+import android.net.Network
+import android.os.SystemClock
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import androidx.media3.common.AudioAttributes
@@ -527,6 +530,29 @@ internal class CrossfadeExoPlayerAdapter(
     private var retryVideoId: String? = null
     private val maxRetryCount = 2
 
+    // Reload a track that failed during a recent network drop once connectivity returns.
+    private val connectivityManager = context.getSystemService(ConnectivityManager::class.java)
+    private val networkCallback =
+        object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                coroutineScope.launch {
+                    val error = currentPlayer?.playerError ?: return@launch
+                    val isRecentNetworkError =
+                        error.errorCode in 2000..2999 &&
+                            SystemClock.elapsedRealtime() - error.timestampMs < NETWORK_RELOAD_WINDOW_MS
+                    if (internalState == InternalState.ERROR && internalPlayWhenReady && hasAudioFocus && isRecentNetworkError) {
+                        Logger.d(TAG, "Network is back: reloading the track that failed")
+                        play()
+                    }
+                }
+            }
+        }
+
+    init {
+        runCatching { connectivityManager?.registerDefaultNetworkCallback(networkCallback) }
+            .onFailure { Logger.w(TAG, "Could not watch the network: ${it.message}") }
+    }
+
     // ========== AutoMix Metadata Cache ==========
     // videoId -> audio analysis data from Tidal (populated externally when 320kbps stream is fetched)
     private val audioMetaCache = ConcurrentHashMap<String, SongAudioMeta>()
@@ -858,6 +884,13 @@ internal class CrossfadeExoPlayerAdapter(
                 InternalState.PLAYING -> {
                     internalPlayWhenReady = true
                     cachedIsLoading = false
+                }
+
+                InternalState.ERROR -> {
+                    internalPlayWhenReady = true
+                    retryCount = 0
+                    val positionMs = if (isCurrentTrackLive()) 0L else cachedPosition.coerceAtLeast(0L)
+                    loadAndPlayTrackInternal(localCurrentMediaItemIndex, positionMs, shouldPlay = true)
                 }
 
                 else -> {
@@ -1722,6 +1755,7 @@ internal class CrossfadeExoPlayerAdapter(
         cleanupCurrentPlayerInternal()
         clearAllPrecacheInternal()
         outputRouter.release()
+        runCatching { connectivityManager?.unregisterNetworkCallback(networkCallback) }
         listeners.clear()
     }
 
@@ -2442,10 +2476,16 @@ internal class CrossfadeExoPlayerAdapter(
                     }
                 val incomingStartMs = plan?.incomingStartMs ?: 0L
 
-                // Get or create secondary player
+                // Get or create secondary player. Drop a failed precache so it never swaps in dead.
                 val cachedPlayerEntry =
-                    precachedPlayers.remove(nextVideoId)?.also { cached ->
+                    precachedPlayers.remove(nextVideoId)?.let { cached ->
                         cached.retryListener?.let { cached.player.removeListener(it) }
+                        if (cached.player.playerError == null) {
+                            cached
+                        } else {
+                            cached.player.release()
+                            null
+                        }
                     }
                 val nextPlayer: ExoPlayer
                 val nextFilter: CrossfadeFilterAudioProcessor?
@@ -3220,6 +3260,8 @@ internal class CrossfadeExoPlayerAdapter(
         /** Floor for the shortest track worth crossfading, in ms. */
         private const val MIN_CROSSFADE_TRACK_MS = 20_000L
 
+        private const val NETWORK_RELOAD_WINDOW_MS = 5 * 60 * 1000L
+
         // DJ crossfade sigmoid steepness (higher = sharper S-curve transition)
         private const val DJ_FILTER_SIGMOID_K = 6f
 
@@ -3529,6 +3571,9 @@ internal class CrossfadeExoPlayerAdapter(
     /** Source errors a fresh stream URL can fix; the codes are explained in [setupPlayerListenerInternal]. */
     private fun PlaybackException.isRetryableSourceError(): Boolean =
         errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
+            errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
+            errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+            errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
             errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
             errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND
 

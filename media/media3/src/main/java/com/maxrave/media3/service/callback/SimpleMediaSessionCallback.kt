@@ -63,6 +63,7 @@ import com.maxrave.domain.mediaservice.handler.PlayerEvent
 import com.maxrave.domain.mediaservice.handler.PlaylistType
 import com.maxrave.domain.mediaservice.handler.QueueData
 import com.maxrave.domain.mediaservice.handler.ToastType
+import com.maxrave.domain.mediaservice.handler.playFromQueue
 import com.maxrave.domain.repository.CarRepository
 import com.maxrave.domain.repository.HomeRepository
 import com.maxrave.domain.repository.LocalPlaylistRepository
@@ -84,9 +85,11 @@ import com.maxrave.domain.utils.toTrack
 import com.maxrave.domain.utils.trackMatchScore
 import com.maxrave.logger.Logger
 import com.maxrave.media3.R
+import com.maxrave.media3.carapp.CarQueue
 import com.maxrave.media3.extension.toMediaItem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.last
@@ -111,6 +114,44 @@ internal class SimpleMediaSessionCallback(
     private val dataStoreManager: DataStoreManager,
     private val carRepository: CarRepository,
 ) : MediaLibrarySession.Callback {
+    private val queueSubscriptions = mutableMapOf<MediaSession.ControllerInfo, Job>()
+
+    override fun onSubscribe(
+        session: MediaLibrarySession,
+        browser: MediaSession.ControllerInfo,
+        parentId: String,
+        params: MediaLibraryService.LibraryParams?,
+    ): ListenableFuture<LibraryResult<Void>> {
+        if (parentId != CarQueue.ROOT) return super.onSubscribe(session, browser, parentId, params)
+        queueSubscriptions.remove(browser)?.cancel()
+        queueSubscriptions[browser] = scope.launch(Dispatchers.Main) {
+            mediaPlayerHandler.queueData.collect {
+                session.notifyChildrenChanged(browser, CarQueue.ROOT, carQueueTracks().size, params)
+            }
+        }
+        return Futures.immediateFuture(LibraryResult.ofVoid())
+    }
+
+    override fun onUnsubscribe(
+        session: MediaLibrarySession,
+        browser: MediaSession.ControllerInfo,
+        parentId: String,
+    ): ListenableFuture<LibraryResult<Void>> {
+        if (parentId != CarQueue.ROOT) return super.onUnsubscribe(session, browser, parentId)
+        queueSubscriptions.remove(browser)?.cancel()
+        return Futures.immediateFuture(LibraryResult.ofVoid())
+    }
+
+    override fun onDisconnected(session: MediaSession, controller: MediaSession.ControllerInfo) {
+        queueSubscriptions.remove(controller)?.cancel()
+        super.onDisconnected(session, controller)
+    }
+
+    private fun carQueueTracks(): List<Track> {
+        val queue = mediaPlayerHandler.queueData.value?.data ?: return emptyList()
+        return queue.listTracks.drop(queue.playingIndex.coerceAtLeast(0)).filter { it.rowId != 0L }
+    }
+
     var toggleLike: () -> Unit = {
         mediaPlayerHandler.toggleLike()
     }
@@ -445,6 +486,13 @@ internal class SimpleMediaSessionCallback(
                         pinned +
                             listOf(
                             browsableMediaItem(
+                                CarQueue.ROOT,
+                                context.getString(R.string.car_queue),
+                                null,
+                                drawableUri(R.drawable.ic_car_queue_music),
+                                MediaMetadata.MEDIA_TYPE_PLAYLIST,
+                            ),
+                            browsableMediaItem(
                                 HOME,
                                 context.getString(R.string.home),
                                 context.getString(R.string.available_online),
@@ -480,6 +528,26 @@ internal class SimpleMediaSessionCallback(
                                 MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS,
                             ),
                         )
+                    }
+
+                    CarQueue.ROOT -> {
+                        // Classic hosts cannot read the dual-player adapter's one-item timeline.
+                        // Stable row IDs preserve duplicate songs and reject stale removed rows.
+                        val tracks = carQueueTracks()
+                        val playingRowId = mediaPlayerHandler.queueData.value?.data?.playingRowId
+                        CarQueue.page(tracks.size, page, pageSize).map { index ->
+                            val track = tracks[index]
+                            val item = track.toMediaItemWithoutPath()
+                            item.buildUpon()
+                                .setMediaId("${CarQueue.ROOT}/${track.rowId}")
+                                .setMediaMetadata(
+                                    item.mediaMetadata.buildUpon().apply {
+                                        if (track.rowId == playingRowId) {
+                                            setSubtitle(context.getString(R.string.car_now_playing, item.mediaMetadata.subtitle?.toString().orEmpty()))
+                                        }
+                                    }.build(),
+                                ).build()
+                        }
                     }
 
                     PINNED -> {
@@ -675,6 +743,18 @@ internal class SimpleMediaSessionCallback(
         mediaId: String,
     ): ListenableFuture<LibraryResult<MediaItem>> =
         scope.future(Dispatchers.IO) {
+            if (mediaId == CarQueue.ROOT) {
+                return@future LibraryResult.ofItem(
+                    browsableMediaItem(CarQueue.ROOT, context.getString(R.string.car_queue), null, drawableUri(R.drawable.ic_car_queue_music), MediaMetadata.MEDIA_TYPE_PLAYLIST),
+                    null,
+                )
+            }
+            if (mediaId.startsWith("${CarQueue.ROOT}/")) {
+                val tracks = mediaPlayerHandler.queueData.value?.data?.listTracks.orEmpty()
+                val index = CarQueue.resolveRow(tracks.map { it.rowId }, mediaId)
+                    ?: return@future LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
+                return@future LibraryResult.ofItem(tracks[index].toMediaItemWithoutPath().buildUpon().setMediaId(mediaId).build(), null)
+            }
             songRepository.getSongById(mediaId).first()?.let {
                 LibraryResult.ofItem(it.toMediaItem(), null)
             } ?: streamRepository.getFullMetadata(mediaId).lastOrNull()?.data?.let {
@@ -768,6 +848,13 @@ internal class SimpleMediaSessionCallback(
     private suspend fun playFromCar(mediaId: String?): Boolean {
         val path = mediaId?.split("/") ?: return false
         return when (path.firstOrNull()) {
+            CarQueue.ROOT -> {
+                val tracks = mediaPlayerHandler.queueData.value?.data?.listTracks.orEmpty()
+                val index = CarQueue.resolveRow(tracks.map { it.rowId }, mediaId) ?: return false
+                mediaPlayerHandler.playFromQueue(tracks[index], index)
+                true
+            }
+
             SONG -> {
                 val songId = path.getOrNull(1) ?: return false
                 playRadio(resolveTrack(songId) ?: return false)

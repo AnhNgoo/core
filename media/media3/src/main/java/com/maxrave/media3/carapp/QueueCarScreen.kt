@@ -22,15 +22,22 @@ package com.maxrave.media3.carapp
 import androidx.car.app.CarContext
 import androidx.car.app.Screen
 import androidx.car.app.model.Action
+import androidx.car.app.model.CarIcon
 import androidx.car.app.model.Header
 import androidx.car.app.model.ItemList
 import androidx.car.app.model.ListTemplate
 import androidx.car.app.model.Row
 import androidx.car.app.model.Template
+import androidx.core.net.toUri
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import com.maxrave.domain.mediaservice.handler.MediaPlayerHandler
 import com.maxrave.domain.mediaservice.handler.playFromQueue
+import com.maxrave.media3.R
+import com.maxrave.media3.utils.CoilBitmapLoader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -45,12 +52,17 @@ import org.koin.core.component.inject
  * single item to the session, so the host's built-in queue cannot show the
  * real queue.
  */
+@UnstableApi
 internal class QueueCarScreen(
     carContext: CarContext,
 ) : Screen(carContext),
     KoinComponent {
     private val handler: MediaPlayerHandler by inject()
     private val screenScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val bitmapLoader = CoilBitmapLoader(carContext, screenScope)
+    private val artwork = mutableMapOf<String, CarIcon>()
+    private val loadingArtwork = mutableSetOf<String>()
+    private var page = 0
 
     init {
         lifecycle.addObserver(
@@ -61,7 +73,12 @@ internal class QueueCarScreen(
             },
         )
         screenScope.launch {
-            handler.queueData.collect { invalidate() }
+            handler.queueData.collect {
+                page = 0
+                // Images are keyed by video ID; bound the cache to the live queue.
+                artwork.keys.retainAll(it?.data?.listTracks.orEmpty().map { track -> track.videoId }.toSet())
+                invalidate()
+            }
         }
         screenScope.launch {
             handler.nowPlaying.collect { invalidate() }
@@ -71,26 +88,33 @@ internal class QueueCarScreen(
     override fun onGetTemplate(): Template {
         val queue = handler.queueData.value?.data
         val tracks = queue?.listTracks.orEmpty()
-        val nowPlayingId = handler.nowPlaying.value?.mediaId
         val maxRows = carContext.listContentLimit()
 
-        val currentIndex = queue?.playingIndex?.takeIf { it >= 0 } ?: tracks.indexOfFirst { it.videoId == nowPlayingId }
-        // Window the list around the playing track when the queue exceeds the host row limit
-        val start = if (tracks.size <= maxRows) 0 else minOf(currentIndex.coerceAtLeast(0), tracks.size - maxRows)
-        val visibleTracks = tracks.subList(start, minOf(tracks.size, start + maxRows))
+        // A null playingRowId means no local row is playing (e.g. a remote guest).
+        // Matching video IDs would incorrectly mark a duplicate as current.
+        val currentIndex = queue?.playingIndex ?: -1
+        val window = CarQueue.window(tracks.size, currentIndex, maxRows, page)
+        val visibleTracks = window.map { tracks[it] }
+        val artworkItems = visibleTracks.map { track ->
+            MediaItem.Builder().setMediaId(track.videoId).setMediaMetadata(
+                MediaMetadata.Builder().setArtworkUri(track.thumbnails?.lastOrNull()?.url?.toUri()).build(),
+            ).build()
+        }
+        loadArtworkInto(screenScope, bitmapLoader, artworkItems, maxRows.coerceAtLeast(1), artwork, "QueueCarScreen", loadingArtwork, ::invalidate)
 
         val itemListBuilder =
             ItemList
                 .Builder()
-                .setNoItemsMessage("Queue is empty")
+                .setNoItemsMessage(carContext.getString(R.string.car_queue_empty))
         visibleTracks.forEachIndexed { offset, track ->
-            val index = start + offset
+            val index = window.first + offset
             val isPlaying = index == currentIndex
             itemListBuilder.addItem(
                 Row
                     .Builder()
                     .setTitle(track.title)
                     .apply {
+                        artwork[track.videoId]?.let { setImage(it) }
                         val artists = track.artists?.joinToString(", ") { it.name }.orEmpty()
                         if (isPlaying) {
                             addText(carContext.nowPlayingText(artists))
@@ -119,7 +143,15 @@ internal class QueueCarScreen(
                 Header
                     .Builder()
                     .setStartHeaderAction(Action.BACK)
-                    .setTitle(queue?.playlistName?.takeIf { it.isNotBlank() } ?: "Queue")
+                    .setTitle(queue?.playlistName?.takeIf { it.isNotBlank() } ?: carContext.getString(R.string.car_queue))
+                    .apply {
+                        if (page > 0) {
+                            addEndHeaderAction(Action.Builder().setTitle(carContext.getString(R.string.car_queue_previous)).setOnClickListener { page--; invalidate() }.build())
+                        }
+                        if (!window.isEmpty() && window.last < tracks.lastIndex) {
+                            addEndHeaderAction(Action.Builder().setTitle(carContext.getString(R.string.car_queue_next)).setOnClickListener { page++; invalidate() }.build())
+                        }
+                    }
                     .build(),
             ).setSingleList(itemListBuilder.build())
             .build()

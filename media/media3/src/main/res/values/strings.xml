@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="car_queue">Up next</string>
+    <string name="car_queue_empty">Queue is empty</string>
+    <string name="car_queue_previous">Previous page</string>
+    <string name="car_queue_next">Next page</string>
+    <string name="car_now_playing">Playing: %1$s</string>
     <string name="liked">Liked</string>
     <string name="like">Like</string>
     <string name="radio">Radio</string>

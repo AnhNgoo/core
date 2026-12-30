@@ -660,6 +660,7 @@ internal class DownloadUtils(
 private const val STOP_REASON_PAUSED = 1
 
 /** Download states with work still to come (or a removal under way), so not yet a failure to retry. */
+@UnstableApi
 private val UNSETTLED_STATES =
     setOf(
         Download.STATE_QUEUED,

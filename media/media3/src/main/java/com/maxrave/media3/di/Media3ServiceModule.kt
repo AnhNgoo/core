@@ -711,12 +711,14 @@ private const val CACHED_ITAG_KEY = "simpmusic_itag"
 internal fun itagOfUrl(url: String): Int? = Regex("[?&]itag=(\\d+)").find(url)?.groupValues?.get(1)?.toIntOrNull()
 
 /** The itag of the bytes cached under [key], audio or video, as recorded when they started; null if unknown. */
+@UnstableApi
 internal fun cachedStreamItag(
     cache: SimpleCache,
     key: String,
 ): Int? = cache.getContentMetadata(key).get(CACHED_ITAG_KEY, -1L).takeIf { it >= 0 }?.toInt()
 
 /** Records the itag of [url] for [key] as its cache starts, in the cache's own index so it survives a restart. */
+@UnstableApi
 internal fun recordCachedStreamItag(
     cache: SimpleCache,
     key: String,

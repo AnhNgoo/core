@@ -89,10 +89,11 @@ internal class NowPlayingCarScreen(
             .setHeader(
                 Header
                     .Builder()
-                    .setTitle(queueTitle ?: "Queue")
+                    .setTitle(queueTitle ?: carContext.getString(R.string.car_queue))
                     .addEndHeaderAction(
                         Action
                             .Builder()
+                            .setTitle(carContext.getString(R.string.quick_add))
                             .setIcon(
                                 CarIcon
                                     .Builder(
@@ -103,6 +104,7 @@ internal class NowPlayingCarScreen(
                     ).addEndHeaderAction(
                         Action
                             .Builder()
+                            .setTitle(carContext.getString(R.string.car_queue))
                             .setIcon(
                                 CarIcon
                                     .Builder(

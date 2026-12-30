@@ -55,6 +55,8 @@ import com.maxrave.media3.service.SimpleMediaService
  */
 @UnstableApi
 internal class SimpMusicCarAppService : CarAppService() {
+    // CarAppService.createHostValidator documents this AndroidX resource as the default signed-host list.
+    @android.annotation.SuppressLint("PrivateResource")
     override fun createHostValidator(): HostValidator =
         if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             HostValidator.ALLOW_ALL_HOSTS_VALIDATOR

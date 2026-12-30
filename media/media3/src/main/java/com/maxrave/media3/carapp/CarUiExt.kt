@@ -151,11 +151,13 @@ internal fun loadArtworkInto(
     limit: Int,
     artwork: MutableMap<String, CarIcon>,
     tag: String,
+    loading: MutableSet<String>? = null,
     onLoaded: () -> Unit,
 ) {
     items.take(limit).forEach { item ->
         val uri = item.mediaMetadata.artworkUri ?: return@forEach
         if (artwork.containsKey(item.mediaId)) return@forEach
+        if (loading?.add(item.mediaId) == false) return@forEach
         scope.launch {
             try {
                 val bitmap = bitmapLoader.loadBitmap(uri).await()
@@ -166,6 +168,8 @@ internal fun loadArtworkInto(
                 throw e
             } catch (e: Exception) {
                 Logger.e(tag, "artwork(${item.mediaId}) failed: ${e.message}")
+            } finally {
+                loading?.remove(item.mediaId)
             }
         }
     }

@@ -1,5 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="liked">Đã thích</string>
+    <string name="like">Thích</string>
+    <string name="radio">Radio</string>
+    <string name="repeat_one">Lặp lại một bài</string>
+    <string name="repeat_all">Lặp lại tất cả</string>
+    <string name="repeat_off">Tắt lặp lại</string>
+    <string name="shuffle">Phát ngẫu nhiên</string>
+    <string name="home">Trang chủ</string>
+    <string name="search">Tìm kiếm</string>
+    <string name="library">Thư viện</string>
+    <string name="available_online">Có trên mạng</string>
+    <string name="songs">Bài hát</string>
+    <string name="favorites">Yêu thích</string>
+    <string name="playlists">Danh sách phát</string>
+    <string name="track">bài hát</string>
+    <string name="download">Tải xuống</string>
+    <string name="downloaded">Đã tải xuống</string>
+    <string name="view_count">%1$s lượt xem</string>
+    <string name="song">Bài hát</string>
+    <string name="play_all">Phát tất cả</string>
+    <plurals name="n_song">
+        <item quantity="other">%d bài hát</item>
+    </plurals>
+    <string name="car_queue">Sắp phát</string>
+    <string name="car_queue_empty">Danh sách phát đang trống</string>
+    <string name="car_queue_previous">Trang trước</string>
+    <string name="car_queue_next">Trang sau</string>
+    <string name="car_now_playing">Đang phát: %1$s</string>
     <string name="pinned">Đã ghim</string>
     <string name="quick_add">Thêm nhanh</string>
     <string name="quick_add_done">Đã thêm vào %1$s</string>

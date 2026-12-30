@@ -869,30 +869,7 @@ internal class PlaylistRepositoryImpl(
             youTube
                 .getMixedForYou()
                 .onSuccess { data ->
-                    val input =
-                        data.contents
-                            ?.singleColumnBrowseResultsRenderer
-                            ?.tabs
-                            ?.get(
-                                0,
-                            )?.tabRenderer
-                            ?.content
-                            ?.sectionListRenderer
-                            ?.contents
-                            ?.get(
-                                0,
-                            )?.gridRenderer
-                            ?.items
-                    val listItem = mutableListOf<PlaylistsResult>()
-                    if (input.isNullOrEmpty()) {
-                        Logger.w("Mixed For You", "No playlists found")
-                        emit(Resource.Success(emptyList()))
-                        return@onSuccess
-                    }
-                    listItem.addAll(
-                        parseLibraryPlaylist(input),
-                    )
-                    var continuation =
+                    val sections =
                         data.contents
                             ?.singleColumnBrowseResultsRenderer
                             ?.tabs
@@ -901,30 +878,53 @@ internal class PlaylistRepositoryImpl(
                             ?.content
                             ?.sectionListRenderer
                             ?.contents
-                            ?.firstOrNull()
-                            ?.gridRenderer
-                            ?.continuations
-                            ?.firstOrNull()
-                            ?.nextContinuationData
-                            ?.continuation
-                    while (continuation != null) {
-                        youTube
-                            .nextYouTubePlaylists(continuation)
-                            .onSuccess { nextData ->
-                                continuation = nextData.second
-                                Logger.w("Mixed For You", "continuation: $continuation")
-                                val nextInput = nextData.first
-                                listItem.addAll(
-                                    parseNextLibraryPlaylist(nextInput),
-                                )
-                            }.onFailure { exception ->
-                                exception.printStackTrace()
-                                Logger.e("Mixed For You", "Error: ${exception.message}")
-                                continuation = null
+                            .orEmpty()
+                    val gridRenderer = sections.firstNotNullOfOrNull { it.gridRenderer }
+                    val listItem = mutableListOf<PlaylistsResult>()
+                    if (gridRenderer != null) {
+                        if (gridRenderer.items.isNotEmpty()) {
+                            listItem.addAll(parseLibraryPlaylist(gridRenderer.items))
+                        }
+                        var continuation =
+                            gridRenderer.continuations
+                                ?.firstOrNull()
+                                ?.nextContinuationData
+                                ?.continuation
+                                ?.takeIf { it.isNotBlank() }
+                        val seenContinuations = mutableSetOf<String>()
+                        continuation?.let(seenContinuations::add)
+                        while (continuation != null) {
+                            youTube
+                                .nextYouTubePlaylists(continuation)
+                                .onSuccess { nextData ->
+                                    continuation =
+                                        nextData.second?.takeIf { it.isNotBlank() && seenContinuations.add(it) }
+                                    Logger.w("Mixed For You", "continuation: $continuation")
+                                    listItem.addAll(parseNextLibraryPlaylist(nextData.first))
+                                }.onFailure { exception ->
+                                    if (exception is CancellationException) throw exception
+                                    Logger.e("Mixed For You", "Error: ${exception.message}")
+                                    continuation = null
+                                }
+                        }
+                    } else {
+                        val carouselItems =
+                            sections.flatMap { section ->
+                                section.musicCarouselShelfRenderer
+                                    ?.contents
+                                    ?.mapNotNull { it.musicTwoRowItemRenderer }
+                                    .orEmpty()
                             }
+                        if (carouselItems.isNotEmpty()) {
+                            listItem.addAll(parseNextLibraryPlaylist(carouselItems))
+                        }
+                    }
+                    if (listItem.isEmpty()) {
+                        Logger.w("Mixed For You", "No playlists found")
                     }
                     emit(Resource.Success(listItem))
                 }.onFailure { e ->
+                    if (e is CancellationException) throw e
                     // A failed request (a 401, #2944) used to end the flow without emitting, leaving the screen on Loading.
                     Logger.e("Mixed For You", "Error: ${e.message}")
                     emit(Resource.Error(e.message.toString()))

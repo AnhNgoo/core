@@ -39,11 +39,11 @@ fun trackMatchScore(
     candidateTitle: String,
     candidateArtists: List<String>,
 ): Float {
-    if (trackVersionTags(title) != trackVersionTags(candidateTitle)) return 0f
-    val similarity = dice(titleWords(title), titleWords(candidateTitle))
-    if (similarity < MIN_TITLE_SIMILARITY) return 0f
     val mine = artists.filter { it.isNotBlank() }
     val theirs = candidateArtists.filter { it.isNotBlank() }
+    if (trackVersionTags(title, mine) != trackVersionTags(candidateTitle, theirs)) return 0f
+    val similarity = dice(titleWords(title), titleWords(candidateTitle))
+    if (similarity < MIN_TITLE_SIMILARITY) return 0f
     if (mine.isNotEmpty() && theirs.isNotEmpty() && mine.none { a -> theirs.any { b -> sameName(a, b) } }) return 0f
     return similarity
 }
@@ -51,8 +51,15 @@ fun trackMatchScore(
 /**
  * The words in a title that say which recording it is: "Told You So (Brooks Remix)" gives {remix},
  * "Song - Live at Wembley" gives {live}. "Remastered" is left out on purpose: a remaster is the same recording.
+ * Words that belong to the artist's own name (e.g. "DJ Mix", "Live") are ignored.
  */
-fun trackVersionTags(title: String): Set<String> = words(title).filter { it in VERSION_WORDS }.toSet()
+fun trackVersionTags(
+    title: String,
+    artists: List<String> = emptyList(),
+): Set<String> {
+    val artistWords = artists.flatMap(::words).toSet()
+    return words(title).filter { it in VERSION_WORDS && it !in artistWords }.toSet()
+}
 
 /** Title words to compare, up to a featured-artist part and without words providers add around a title. */
 private fun titleWords(title: String): Set<String> =
@@ -74,10 +81,31 @@ private fun dice(
 private fun words(text: String): List<String> =
     text
         .lowercase()
+        .map { ACCENT_FOLDS[it] ?: it }
         .map { if (it.isLetterOrDigit()) it else ' ' }
         .joinToString("")
         .split(' ')
         .filter { it.isNotEmpty() }
+
+// Accent folding table for multiplatform compatibility (no java.text.Normalizer on iOS). Covers Vietnamese.
+private val ACCENT_FOLDS: Map<Char, Char> =
+    mapOf(
+        'a' to "àáạảãâầấậẩẫăằắặẳẵäåāąǎ",
+        'c' to "çćč",
+        'd' to "đď",
+        'e' to "èéẹẻẽêềếệểễëēęě",
+        'g' to "ğ",
+        'i' to "ìíịỉĩîïīı",
+        'l' to "ł",
+        'n' to "ñńň",
+        'o' to "òóọỏõôồốộổỗơờớợởỡöøōő",
+        'r' to "ř",
+        's' to "śšş",
+        't' to "ţť",
+        'u' to "ùúụủũưừứựửữûüūůű",
+        'y' to "ỳýỵỷỹÿ",
+        'z' to "źżž",
+    ).flatMap { (plain, marked) -> marked.map { it to plain } }.toMap()
 
 private const val MIN_TITLE_SIMILARITY = 0.6f
 private const val MIN_NAME_SIMILARITY = 0.5f
@@ -95,8 +123,11 @@ private val VERSION_WORDS =
         "unplugged",
         "instrumental",
         "karaoke",
+        "cappella",
+        "acapella",
         "cover",
         "demo",
+        "version",
         "extended",
         "vip",
         "bootleg",
@@ -106,5 +137,6 @@ private val VERSION_WORDS =
         "sped",
         "reverb",
         "nightcore",
+        "lofi",
         "orchestral",
     )

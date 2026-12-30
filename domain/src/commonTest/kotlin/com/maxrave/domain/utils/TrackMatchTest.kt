@@ -49,4 +49,19 @@ class TrackMatchTest {
     fun unknownArtistsLeaveTheTitleToDecide() {
         assertTrue(trackMatchScore("Song (Live)", emptyList(), "Song - Live at Wembley", listOf("A")) > 0.6f)
     }
+
+    @Test
+    fun vietnameseAccentsAndNewVersionWordsWork() {
+        assertEquals(
+            1f,
+            trackMatchScore("Chúng Ta Của Hiện Tại", listOf("Sơn Tùng M-TP"), "Chung Ta Cua Hien Tai", listOf("Son Tung M-TP")),
+        )
+        assertEquals(0f, trackMatchScore("Nơi Này Có Anh", listOf("Sơn Tùng M-TP"), "Noi Nay Co Anh (Lofi)", listOf("Son Tung M-TP")))
+        assertEquals(0f, trackMatchScore("Skyfall", listOf("Adele"), "Skyfall (Acapella Version)", listOf("Adele")))
+    }
+
+    @Test
+    fun versionWordsInArtistNameDoNotBreakMatch() {
+        assertEquals(1f, trackMatchScore("Night Mix", listOf("DJ Mix"), "Night Mix", listOf("DJ Mix")))
+    }
 }

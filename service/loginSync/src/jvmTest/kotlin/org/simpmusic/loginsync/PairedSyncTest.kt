@@ -44,9 +44,10 @@ class PairedSyncTest {
     @Test
     fun loginCodesAndJunkAreNotPairingCodes() {
         val key = Base64.UrlSafe.encode(ByteArray(32))
-        assertNull(SyncPairInvite.parse("simpmusic://login-sync?h=192.168.1.5&p=51234&k=$key"))
-        assertNull(SyncPairInvite.parse("simpmusic://sync-pair?h=192.168.1.5&p=0&k=$key"))
-        assertNull(SyncPairInvite.parse("simpmusic://sync-pair?h=192.168.1.5&p=48517&k=short"))
+        assertNull(SyncPairInvite.parse("agplayer://login-sync?h=192.168.1.5&p=51234&k=$key"))
+        assertNull(SyncPairInvite.parse("agplayer://sync-pair?h=192.168.1.5&p=0&k=$key"))
+        assertNull(SyncPairInvite.parse("agplayer://sync-pair?h=192.168.1.5&p=48527&k=short"))
+        assertNull(SyncPairInvite.parse("simpmusic://sync-pair?h=192.168.1.5&p=48517&k=$key"))
     }
 
     @Test

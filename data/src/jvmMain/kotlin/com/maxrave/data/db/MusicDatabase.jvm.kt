@@ -34,6 +34,6 @@ actual fun getDatabaseBuilder(
 }
 
 actual fun getDatabasePath(): String {
-    val dbFile = File(getHomeFolderPath(listOf(".simpmusic", "db")), DB_NAME)
+    val dbFile = File(getHomeFolderPath(listOf(".ag-player", "db")), DB_NAME)
     return dbFile.absolutePath
 }

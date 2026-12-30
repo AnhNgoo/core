@@ -78,7 +78,7 @@ class LoginSyncTransportException(
     }
 }
 
-/** What the QR carries: `simpmusic://login-sync?h=<ip>&p=<port>&k=<base64url key>`. */
+/** What the QR carries: `agplayer://login-sync?h=<ip>&p=<port>&k=<base64url key>`. */
 class LoginSyncInvite(
     val hosts: List<String>,
     val port: Int,
@@ -87,7 +87,7 @@ class LoginSyncInvite(
     fun toUri(): String = "$PREFIX?h=${hosts.joinToString(",")}&p=$port&k=${Base64.UrlSafe.encode(key)}"
 
     companion object {
-        private const val PREFIX = "simpmusic://login-sync"
+        private const val PREFIX = "agplayer://login-sync"
 
         /** Null for anything that is not a well-formed invite, so any other QR is simply ignored. */
         fun parse(text: String): LoginSyncInvite? {

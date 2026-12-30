@@ -33,10 +33,10 @@ import kotlin.io.encoding.Base64
  */
 object PairedSyncWire {
     /** Fixed, so when the computer's address changes the phone only has to find an IP. */
-    const val PORT = 48517
+    const val PORT = 48527
 
     /** Administratively scoped multicast group the computer listens on for the phone's probe. */
-    const val GROUP = "239.255.48.17"
+    const val GROUP = "239.255.48.27"
 
     const val PHONE_HEADER = "X-SimpMusic-Phone"
 
@@ -113,7 +113,7 @@ internal data class KnockReply(
     val revoked: Boolean = false,
 )
 
-/** What the pairing QR carries: `simpmusic://sync-pair?h=<ip>&p=<port>&k=<base64url one-time key>`. */
+/** What the pairing QR carries: `agplayer://sync-pair?h=<ip>&p=<port>&k=<base64url one-time key>`. */
 class SyncPairInvite(
     val hosts: List<String>,
     val port: Int,
@@ -122,7 +122,7 @@ class SyncPairInvite(
     fun toUri(): String = "$PREFIX?h=${hosts.joinToString(",")}&p=$port&k=${Base64.UrlSafe.encode(key)}"
 
     companion object {
-        private const val PREFIX = "simpmusic://sync-pair"
+        private const val PREFIX = "agplayer://sync-pair"
 
         fun parse(text: String): SyncPairInvite? {
             if (!text.startsWith("$PREFIX?")) return null

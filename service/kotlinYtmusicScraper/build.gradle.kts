@@ -99,7 +99,10 @@ kotlin {
                 implementation(libs.ffmpeg.kit.audio)
                 implementation(libs.gson)
 
-                implementation(libs.pipepipe.extractor)
+                // Keep the extractor on javalite without stripping protobuf from the lint worker.
+                implementation(libs.pipepipe.extractor.get().toString()) {
+                    exclude(group = "com.google.protobuf", module = "protobuf-java")
+                }
                 implementation(libs.brave.extractor)
                 implementation(libs.okhttp3.okhttp)
             }
@@ -118,20 +121,14 @@ kotlin {
         jvmMain {
             dependencies {
                 implementation(libs.kotlin.reflect)
-                implementation(libs.pipepipe.extractor)
+                implementation(libs.pipepipe.extractor.get().toString()) {
+                    exclude(group = "com.google.protobuf", module = "protobuf-java")
+                }
                 implementation(libs.brave.extractor)
                 implementation(libs.okhttp3.okhttp)
             }
         }
     }
-}
-
-// PipePipe brings com.google.protobuf:protobuf-java (full) while Brave brings
-// com.google.protobuf:protobuf-javalite. Both occupy the com.google.protobuf.* namespace and
-// trigger DEX duplicate-class failures. Drop the full variant globally so Brave's javalite wins.
-// nanojson force is in the root build.gradle.kts so it propagates to the final APK classpath.
-configurations.all {
-    exclude(group = "com.google.protobuf", module = "protobuf-java")
 }
 
 tasks.withType<CompileArtProfileTask> {

@@ -51,7 +51,7 @@ private const val API_KEY = "simpmusicsimpmusicsimpmusicsimpm"
 private const val API_SECRET = "simpmusicsimpmusicsimpmusicsimpm"
 
 /** Where Libre.fm sends the user back after they grant access; routed in App.kt and DesktopDeepLinkHandler. */
-const val LIBREFM_CALLBACK = "simpmusic://librefm-auth"
+const val LIBREFM_CALLBACK = "agplayer://librefm-auth"
 
 /** Libre.fm's limit on one `track.scrobble` request, the same as Last.fm's. */
 const val MAX_LIBREFM_BATCH = 50

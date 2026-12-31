@@ -39,6 +39,7 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.flow
@@ -63,6 +64,9 @@ private const val SONG_BATCH_SIZE = 500
  * track file means 10,000+ searches from one connection, and YouTube throttles bursts.
  */
 private const val MATCH_PARALLELISM = 4
+
+/** Gentle pause between import search chunks to avoid YouTube throttling large imports (joseo:core 6110fa1). */
+private const val IMPORT_CHUNK_PACE_MS = 120L
 
 internal class ImportRepositoryImpl(
     private val localDataSource: LocalDataSource,
@@ -157,8 +161,17 @@ internal class ImportRepositoryImpl(
         emit(ImportProgress.Matching(processed = 0, total = songs.size))
         // Each group is searched in parallel and progress is emitted between groups: a flow may only
         // emit from its own coroutine, so the searches cannot report progress themselves.
-        songs.chunked(MATCH_PARALLELISM).forEach { group ->
-            val results = coroutineScope { group.map { song -> async { song to finder.find(song.title, song.artistName, song.durationSeconds) } }.awaitAll() }
+        songs.chunked(MATCH_PARALLELISM).forEachIndexed { index, group ->
+            if (index > 0) delay(IMPORT_CHUNK_PACE_MS)
+            val results =
+                coroutineScope {
+                    group
+                        .map { song ->
+                            async {
+                                song to finder.find(song.title, song.artistName, song.durationSeconds, signedOutFirst = true)
+                            }
+                        }.awaitAll()
+                }
             results.forEach { (song, result) ->
                 result
                     .onSuccess { track ->

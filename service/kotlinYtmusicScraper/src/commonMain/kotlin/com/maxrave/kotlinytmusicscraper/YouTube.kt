@@ -310,9 +310,10 @@ class YouTube {
     suspend fun search(
         query: String,
         filter: SearchFilter,
+        setLogin: Boolean = true,
     ): Result<SearchResult> =
         runCatching {
-            val response = ytMusic.search(WEB_REMIX, query, filter.value).body<SearchResponse>()
+            val response = ytMusic.search(WEB_REMIX, query, filter.value, setLogin = setLogin).body<SearchResponse>()
             SearchResult(
                 items =
                     response.contents

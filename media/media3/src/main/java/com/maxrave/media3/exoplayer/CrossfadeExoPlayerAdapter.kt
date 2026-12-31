@@ -106,6 +106,16 @@ import kotlin.time.TimeSource
 private const val TAG = "CrossfadeExoPlayerAdapter"
 
 /**
+ * Computes the playback volume after optional transient audio-focus ducking (Muzix 99199f3).
+ * Keeping this pure lets unit tests cover track-swap and crossfade ducking invariants.
+ */
+internal fun duckedVolume(
+    volume: Float,
+    ducked: Boolean,
+    duckFactor: Float,
+): Float = (volume * if (ducked) duckFactor else 1.0f).coerceIn(0f, 1f)
+
+/**
  * ExoPlayer implementation of [MediaPlayerInterface] with crossfade support.
  *
  * Architecture mirrors [com.simpmusic.media_jvm.GstreamerPlayerAdapter]:
@@ -279,13 +289,20 @@ internal class CrossfadeExoPlayerAdapter(
     @Volatile
     private var resumeOnFocusGain = false
 
+    /** True while ducked under a transient navigation/assistant prompt so track swaps stay quiet. */
+    @Volatile
+    private var isDucked = false
+
+    private fun effectiveVolume(): Float = duckedVolume(internalVolume, isDucked, duckVolumeFactor)
+
     private val audioFocusListener =
         AudioManager.OnAudioFocusChangeListener { focusChange ->
             when (focusChange) {
                 AudioManager.AUDIOFOCUS_GAIN -> {
                     hasAudioFocus = true
+                    isDucked = false
                     // Don't fight the crossfade ramp; while crossfading it owns the volume.
-                    if (!isCrossfading) currentPlayer?.volume = internalVolume
+                    if (!isCrossfading) currentPlayer?.volume = effectiveVolume()
                     if (resumeOnFocusGain) {
                         resumeOnFocusGain = false
                         play()
@@ -296,6 +313,7 @@ internal class CrossfadeExoPlayerAdapter(
                     // Permanent loss (another app took over): pause and stop tracking focus.
                     resumeOnFocusGain = false
                     hasAudioFocus = false
+                    isDucked = false
                     pause()
                 }
 
@@ -303,14 +321,16 @@ internal class CrossfadeExoPlayerAdapter(
                     // Temporary loss (e.g. an incoming call): pause and remember to resume. Focus is
                     // not held until it comes back, so a play meanwhile asks for it again (#2207).
                     hasAudioFocus = false
+                    isDucked = false
                     resumeOnFocusGain = internalState == InternalState.PLAYING
                     pause()
                 }
 
                 AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
                     // Lower the volume instead of pausing (e.g. a navigation prompt).
-                    // Skip during crossfade — the ramp owns volume and would override this.
-                    if (!isCrossfading) currentPlayer?.volume = internalVolume * duckVolumeFactor
+                    // Crossfade samples [effectiveVolume] per step so it ducks immediately too.
+                    isDucked = true
+                    if (!isCrossfading) currentPlayer?.volume = effectiveVolume()
                 }
             }
         }
@@ -406,6 +426,7 @@ internal class CrossfadeExoPlayerAdapter(
         val am = audioManager ?: return
         am.abandonAudioFocusRequest(audioFocusRequest)
         hasAudioFocus = false
+        isDucked = false
         resumeOnFocusGain = false
         Logger.d(TAG, "abandonAudioFocus")
     }
@@ -1649,7 +1670,7 @@ internal class CrossfadeExoPlayerAdapter(
             Logger.w(TAG, "Setting volume to $value")
             internalVolume = value.coerceIn(0f, 1f)
             castRemotePlayer?.volume = internalVolume
-            currentPlayer?.volume = internalVolume
+            currentPlayer?.volume = effectiveVolume()
             listeners.forEach { it.onVolumeChanged(internalVolume) }
         }
 
@@ -1979,7 +2000,7 @@ internal class CrossfadeExoPlayerAdapter(
                     // not per-player, so it survives this swap (#2155).
 
                     // Apply settings
-                    player.volume = internalVolume
+                    player.volume = effectiveVolume()
                     player.playbackParameters = PlaybackParameters(internalPlaybackSpeed, internalPlaybackPitch)
                     player.skipSilenceEnabled = internalSkipSilence
 
@@ -2322,7 +2343,7 @@ internal class CrossfadeExoPlayerAdapter(
         // The incoming player was fading in: reduced volume + DJ filter on (and the
         // outgoing one carried any tempo/pitch match). Restore normal playback on A+1.
         currentPlayerFilter?.enabled = false
-        currentPlayer?.volume = internalVolume
+        currentPlayer?.volume = effectiveVolume()
         currentPlayer?.playbackParameters = PlaybackParameters(internalPlaybackSpeed, internalPlaybackPitch)
         currentPlayer?.skipSilenceEnabled = internalSkipSilence
 
@@ -2721,11 +2742,12 @@ internal class CrossfadeExoPlayerAdapter(
                         val fadeAngle = (progress * PI / 2).toFloat()
 
                         // Fade out current player (old track): cos curve, slow at start, fast at end
-                        val fadeOutVolume = targetVolume * cos(fadeAngle)
+                        val stepTargetVolume = effectiveVolume()
+                        val fadeOutVolume = stepTargetVolume * cos(fadeAngle)
                         currentPlayer?.volume = fadeOutVolume
 
                         // Fade in next player (new track): sin curve, fast at start, slow at end
-                        val fadeInVolume = targetVolume * sin(fadeAngle)
+                        val fadeInVolume = stepTargetVolume * sin(fadeAngle)
                         nextPlayer.volume = fadeInVolume
 
                         // DJ-style filter sweep (alongside volume)
@@ -3336,7 +3358,7 @@ internal class CrossfadeExoPlayerAdapter(
         // not per-player, so it survives this crossfade swap (#2155).
 
         // Ensure correct volume and playback parameters
-        currentPlayer?.volume = internalVolume
+        currentPlayer?.volume = effectiveVolume()
         currentPlayer?.playbackParameters = PlaybackParameters(internalPlaybackSpeed, internalPlaybackPitch)
         currentPlayer?.skipSilenceEnabled = internalSkipSilence
 

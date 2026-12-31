@@ -327,8 +327,9 @@ class Ytmusic {
         query: String? = null,
         params: String? = null,
         continuation: String? = null,
+        setLogin: Boolean = true,
     ) = httpClient.post("search") {
-        ytClient(client, true)
+        ytClient(client, setLogin)
         setBody(
             SearchBody(
                 context = client.toContext(locale, visitorData),

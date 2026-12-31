@@ -221,13 +221,8 @@ fun MediaPlayerView(
                         .resizeWithContentScale(
                             contentScale = ContentScale.Crop,
                             sourceSizeDp = presentationState.videoSizeDp,
-                        ),
+                        ).graphicsLayer { alpha = if (presentationState.coverSurface) 0f else 1f },
             )
-
-            if (presentationState.coverSurface) {
-                // Cover the surface that is being prepared with a shutter
-                Box(Modifier.matchParentSize().background(Color.Black))
-            }
         }
     } else {
         Box(modifier = modifier.graphicsLayer { clip = true }) {
@@ -238,13 +233,9 @@ fun MediaPlayerView(
                     Modifier
                         .fillMaxHeight()
                         .width(with(density) { widthPx.toDp() })
-                        .align(Alignment.Center),
+                        .align(Alignment.Center)
+                        .graphicsLayer { alpha = if (presentationState.coverSurface) 0f else 1f },
             )
-
-            if (presentationState.coverSurface) {
-                // Cover the surface that is being prepared with a shutter
-                Box(Modifier.background(Color.Black))
-            }
         }
     }
 }

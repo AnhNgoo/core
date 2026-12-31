@@ -49,6 +49,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import com.maxrave.data.network.isOnMeteredNetwork
+import com.maxrave.data.search.SongFinder
 import com.maxrave.domain.manager.NetworkPrefs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -64,6 +65,26 @@ internal class StreamRepositoryImpl(
      * after it (they may have changed while it ran).
      */
     private val resolvedQuality = MutableStateFlow<Map<String, String>>(emptyMap())
+    private val standIns = StandIns()
+    private val songFinder = SongFinder(youTube)
+
+    private suspend fun findStandInVideoId(videoId: String): String? {
+        val song = localDataSource.getSong(videoId) ?: return null
+        val title = song.title.takeIf { it.isNotBlank() } ?: return null
+        val artists = song.artistName?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() } ?: return null
+        return standIns.resolve(videoId) {
+            songFinder
+                .find(
+                    title = title,
+                    artistName = artists,
+                    seconds = song.durationSeconds,
+                    byArtist = true,
+                    signedOutFirst = true,
+                ).getOrNull()
+                ?.videoId
+                ?.takeIf { it != videoId }
+        }
+    }
 
     private suspend fun qualityFor(
         dataStoreManager: DataStoreManager,
@@ -242,12 +263,26 @@ internal class StreamRepositoryImpl(
                 } else {
                     ITAG.MUXED_360P
                 }
-            youTube
-                .player(
+            val preferredAudioLanguage = dataStoreManager.preferredAudioLanguage.first()
+            var playerResult =
+                youTube.player(
                     videoId,
                     noLogIn = muxed,
-                    preferredAudioLanguage = dataStoreManager.preferredAudioLanguage.first(),
+                    preferredAudioLanguage = preferredAudioLanguage,
                 )
+            if (playerResult.isFailure && !isVideo && !isDownloading && !muxed) {
+                val substituteId = findStandInVideoId(videoId)
+                if (substituteId != null) {
+                    Logger.w("Stream", "$videoId: unavailable, trying stand-in $substituteId")
+                    playerResult =
+                        youTube.player(
+                            substituteId,
+                            noLogIn = false,
+                            preferredAudioLanguage = preferredAudioLanguage,
+                        )
+                }
+            }
+            playerResult
                 .onSuccess { data ->
                     val response = data.second
                     val isLive = response.videoDetails?.isLive == true

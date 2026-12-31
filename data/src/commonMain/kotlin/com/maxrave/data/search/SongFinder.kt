@@ -32,15 +32,23 @@ private const val MATCH_DURATION_TOLERANCE_SECONDS = 3
 
 /** Finds a song that is known by its title and artists on YouTube Music: for an imported link file, and for an AI app's list. */
 internal class SongFinder(
-    private val searchSongs: suspend (query: String) -> Result<List<Track>>,
-    private val searchVideos: suspend (query: String) -> Result<List<Track>>,
+    private val searchSongsWithAuth: suspend (query: String, setLogin: Boolean) -> Result<List<Track>>,
+    private val searchVideosWithAuth: suspend (query: String, setLogin: Boolean) -> Result<List<Track>>,
 ) {
+    constructor(
+        searchSongs: suspend (query: String) -> Result<List<Track>>,
+        searchVideos: suspend (query: String) -> Result<List<Track>>,
+    ) : this(
+        searchSongsWithAuth = { query, _ -> searchSongs(query) },
+        searchVideosWithAuth = { query, _ -> searchVideos(query) },
+    )
+
     constructor(youTube: YouTube) : this(
-        searchSongs = { query ->
-            youTube.search(query, YouTube.SearchFilter.FILTER_SONG).mapCatching { result -> parseSearchSong(result).map { it.toTrack() } }
+        searchSongsWithAuth = { query, setLogin ->
+            youTube.search(query, YouTube.SearchFilter.FILTER_SONG, setLogin = setLogin).mapCatching { result -> parseSearchSong(result).map { it.toTrack() } }
         },
-        searchVideos = { query ->
-            youTube.search(query, YouTube.SearchFilter.FILTER_VIDEO).mapCatching { result -> parseSearchVideo(result).map { it.toTrack() } }
+        searchVideosWithAuth = { query, setLogin ->
+            youTube.search(query, YouTube.SearchFilter.FILTER_VIDEO, setLogin = setLogin).mapCatching { result -> parseSearchVideo(result).map { it.toTrack() } }
         },
     )
 
@@ -48,13 +56,16 @@ internal class SongFinder(
      * Searches songs first and falls back to videos, since some tracks exist on YouTube Music only as
      * an upload. Success with null means searched and not found; failure means a search did not
      * complete. With [byArtist] a result that names no artist does not count, as nothing but its title
-     * would speak for it. [seconds] is 0 when unknown.
+     * would speak for it. With [signedOutFirst], queries signed-out first so account personalization
+     * cannot hide the original track, then falls back to signed-in if no match is found or the
+     * signed-out call fails (baotrq/core 9854388). [seconds] is 0 when unknown.
      */
     suspend fun find(
         title: String,
         artistName: List<String>?,
         seconds: Int = 0,
         byArtist: Boolean = false,
+        signedOutFirst: Boolean = false,
     ): Result<Track?> {
         val query = listOfNotNull(title, artistName?.firstOrNull()).joinToString(" ")
         val artists = linkImportArtists(artistName)
@@ -64,9 +75,17 @@ internal class SongFinder(
             return pickLinkImportMatch(title, artists, seconds, candidates)
         }
 
-        val songs = searchSongs(query).getOrElse { return Result.failure(it) }
-        pick(songs)?.let { return Result.success(it) }
-        return searchVideos(query).map(::pick)
+        suspend fun searchOnce(setLogin: Boolean): Result<Track?> {
+            val songs = searchSongsWithAuth(query, setLogin).getOrElse { return Result.failure(it) }
+            pick(songs)?.let { return Result.success(it) }
+            return searchVideosWithAuth(query, setLogin).map(::pick)
+        }
+
+        if (!signedOutFirst) return searchOnce(setLogin = true)
+        val signedOut = searchOnce(setLogin = false)
+        if (signedOut.getOrNull() != null) return signedOut
+        val signedIn = searchOnce(setLogin = true)
+        return if (signedIn.isSuccess) signedIn else signedOut
     }
 }
 

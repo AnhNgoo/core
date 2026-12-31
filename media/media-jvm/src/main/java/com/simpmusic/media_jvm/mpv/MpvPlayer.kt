@@ -30,6 +30,21 @@ import java.util.Locale
 private const val TAG = "MpvPlayer"
 
 /**
+ * Pure volume split for libmpv (Joseo 3b2f163): returns `(aoVolume, softwareVolume)`.
+ * When [ownVolume] is true, `aoVolume` is null so the OS mixer is never touched.
+ */
+internal fun mpvVolumeTargets(
+    masterPercent: Int,
+    fadePercent: Int,
+    sleepPercent: Int,
+    ownVolume: Boolean,
+): Pair<Double?, Double> {
+    val master = masterPercent.coerceIn(0, 100) * sleepPercent.coerceIn(0, 100) / 100.0
+    val fade = fadePercent.coerceIn(0, 100).toDouble()
+    return if (ownVolume) null to (master * fade / 100.0) else master to fade
+}
+
+/**
  * The two halves of the DJ-style filter sweep, mirroring `BiquadFilter.FilterType` on the Android
  * backend: during a crossfade the outgoing track gets a low-pass whose cutoff falls, and the
  * incoming track a high-pass whose cutoff falls.
@@ -769,6 +784,22 @@ class MpvPlayer private constructor(
     private var sleepPercent = 100
 
     /**
+     * When true, scales mpv's software `volume` instead of writing `ao-volume`, so dragging the
+     * app slider never mutates the Windows Volume Mixer session (Joseo 3b2f163).
+     */
+    @Volatile
+    private var ownVolumeEnabled = false
+
+    fun setOwnVolume(enabled: Boolean) {
+        if (isReleased) return
+        synchronized(volumeLock) {
+            if (ownVolumeEnabled == enabled) return
+            ownVolumeEnabled = enabled
+            applyVolume()
+        }
+    }
+
+    /**
      * The pipeline volume — what the volume slider controls. Must NOT be touched while a crossfade
      * is running; ramp with [setFadeVolume] instead.
      *
@@ -842,11 +873,24 @@ class MpvPlayer private constructor(
      */
     private fun applyVolume() =
         synchronized(volumeLock) {
-            val master = masterPercent * sleepPercent / 100.0
-            if (setPropertyDouble("ao-volume", master, logFailure = false) >= 0) {
-                setPropertyDouble("volume", fadePercent.toDouble())
+            val (aoTarget, softTarget) =
+                mpvVolumeTargets(
+                    masterPercent = masterPercent,
+                    fadePercent = fadePercent,
+                    sleepPercent = sleepPercent,
+                    ownVolume = ownVolumeEnabled,
+                )
+            if (aoTarget != null && setPropertyDouble("ao-volume", aoTarget, logFailure = false) >= 0) {
+                setPropertyDouble("volume", softTarget)
             } else {
-                setPropertyDouble("volume", master * fadePercent / 100.0)
+                val combined =
+                    mpvVolumeTargets(
+                        masterPercent = masterPercent,
+                        fadePercent = fadePercent,
+                        sleepPercent = sleepPercent,
+                        ownVolume = true,
+                    ).second
+                setPropertyDouble("volume", combined)
             }
         }
 

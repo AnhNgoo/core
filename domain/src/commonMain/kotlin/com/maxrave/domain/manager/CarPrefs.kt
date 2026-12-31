@@ -23,4 +23,24 @@ package com.maxrave.domain.manager
 object CarPrefs {
     /** The local playlist id the car's Quick add puts the playing song in; empty when none was chosen. */
     const val QUICK_ADD_PLAYLIST = "car_quick_add_playlist"
+
+    /** Key from [CarAccentTheme] customizing the Android Auto action accent color (ShiroiKuma f1bd799). */
+    const val ACCENT_THEME = "car_accent_theme"
+}
+
+/** High-contrast accent themes for Android Auto head-unit screens. */
+enum class CarAccentTheme(
+    val key: String,
+) {
+    CYAN("cyan"),
+    RED("red"),
+    AMBER("amber"),
+    EMERALD("emerald"),
+    VIOLET("violet"),
+    ;
+
+    companion object {
+        fun fromKey(key: String?): CarAccentTheme =
+            entries.firstOrNull { it.key.equals(key?.trim(), ignoreCase = true) } ?: CYAN
+    }
 }

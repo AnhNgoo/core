@@ -41,6 +41,7 @@ import com.maxrave.domain.data.player.PlayerConstants
 import com.maxrave.domain.data.player.PlayerError
 import com.maxrave.domain.extension.isVideo
 import com.maxrave.domain.manager.DataStoreManager
+import com.maxrave.domain.manager.DesktopAudioPrefs
 import com.maxrave.domain.mediaservice.handler.QueueRules
 import com.maxrave.domain.mediaservice.player.BassEnvelope
 import com.maxrave.domain.mediaservice.player.MusicLevels
@@ -203,6 +204,17 @@ class MpvPlayerAdapter(
             }
         }
 
+        coroutineScope.launch {
+            dataStoreManager
+                .getString(DesktopAudioPrefs.OWN_VOLUME)
+                .map { it == DataStoreManager.TRUE }
+                .distinctUntilChanged()
+                .collect { enabled ->
+                    ownVolumeEnabled = enabled
+                    forEachLiveHandle { it.setOwnVolume(enabled) }
+                }
+        }
+
         // No window on screen, or none that shows a video: stop decoding it on the handles that need not, and pick it
         // back up when that changes. Handles created meanwhile get the same in applyPlaybackLevels().
         // drop(1): the current value needs nothing done, and acting on it here could run before the
@@ -233,6 +245,9 @@ class MpvPlayerAdapter(
 
     @Volatile
     private var internalVolume = 1.0f
+
+    @Volatile
+    private var ownVolumeEnabled = false
 
     /** Sleep-timer fade gain, kept apart from [internalVolume] so the user's level survives it. */
     @Volatile
@@ -1353,6 +1368,7 @@ class MpvPlayerAdapter(
         aheadId: String? = null,
         source: PlayableSource? = null,
     ) {
+        setOwnVolume(ownVolumeEnabled)
         setVolumeLevels(
             master = (internalVolume * 100).toInt(),
             sleep = (internalSleepFadeFactor * 100).toInt(),

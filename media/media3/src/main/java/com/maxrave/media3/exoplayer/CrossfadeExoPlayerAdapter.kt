@@ -1067,11 +1067,13 @@ internal class CrossfadeExoPlayerAdapter(
     }
 
     override fun seekBack() {
+        if (isCurrentTrackLive()) return
         val newPosition = (currentPosition - 5000).coerceAtLeast(0)
         seekTo(newPosition)
     }
 
     override fun seekForward() {
+        if (isCurrentTrackLive()) return
         val end = duration.takeIf { it > 0 } ?: cachedDuration
         val newPosition = (currentPosition + 5000).coerceAtMost(end)
         seekTo(newPosition)
@@ -1832,6 +1834,7 @@ internal class CrossfadeExoPlayerAdapter(
         when (newState) {
             InternalState.PAUSED -> {
                 listeners.forEach { it.onPlaybackStateChanged(PlayerConstants.STATE_READY) }
+                listeners.forEach { it.onIsLoadingChanged(false) }
                 listeners.forEach { it.onIsPlayingChanged(false) }
             }
 
@@ -1849,6 +1852,7 @@ internal class CrossfadeExoPlayerAdapter(
                     play()
                 } else {
                     listeners.forEach { it.onPlaybackStateChanged(PlayerConstants.STATE_READY) }
+                    listeners.forEach { it.onIsLoadingChanged(false) }
                     listeners.forEach { it.onIsPlayingChanged(false) }
                 }
             }

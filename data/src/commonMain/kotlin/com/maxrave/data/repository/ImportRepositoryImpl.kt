@@ -68,6 +68,9 @@ private const val MATCH_PARALLELISM = 4
 /** Gentle pause between import search chunks to avoid YouTube throttling large imports (joseo:core 6110fa1). */
 private const val IMPORT_CHUNK_PACE_MS = 120L
 
+/** Maximum missing track labels kept in [ImportResult.missingTracks] so dialogs stay responsive. */
+private const val MAX_MISSING_TRACK_LABELS = 100
+
 internal class ImportRepositoryImpl(
     private val localDataSource: LocalDataSource,
     private val finder: SongFinder,
@@ -155,6 +158,7 @@ internal class ImportRepositoryImpl(
         }
 
         val matches = HashMap<String, Track>(songs.size)
+        val missingTracks = mutableListOf<String>()
         var searched = 0
         var failed = 0
         var lastFailure: Throwable? = null
@@ -179,6 +183,10 @@ internal class ImportRepositoryImpl(
                             matches[song.key] = track
                         } else {
                             Logger.d(TAG, "import: not found on YouTube Music: ${song.title}")
+                            if (missingTracks.size < MAX_MISSING_TRACK_LABELS) {
+                                val artist = song.artistName?.joinToString(", ")?.takeIf { it.isNotBlank() }
+                                missingTracks.add(if (artist != null) "${song.title} — $artist" else song.title)
+                            }
                         }
                     }.onFailure { throwable ->
                         failed++
@@ -210,6 +218,7 @@ internal class ImportRepositoryImpl(
                     }
                 },
             notFound = songs.size - matches.size,
+            missingTracks = missingTracks,
             invalidFileMessage = invalidFileMessage,
         )
     }
@@ -223,6 +232,7 @@ internal class ImportRepositoryImpl(
         playlists: List<ImportPlaylist>,
         notFound: Int,
         invalidFileMessage: String,
+        missingTracks: List<String> = emptyList(),
     ) {
         runCatching {
             val songIds = songs.mapTo(HashSet()) { it.videoId }
@@ -256,6 +266,7 @@ internal class ImportRepositoryImpl(
                 songsImported = written,
                 skippedEntries = skippedEntries,
                 notFound = notFound,
+                missingTracks = missingTracks,
             )
         }.onSuccess { result ->
             Logger.i(TAG, "import: $result")

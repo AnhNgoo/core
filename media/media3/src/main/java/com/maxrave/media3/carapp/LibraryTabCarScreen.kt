@@ -40,6 +40,9 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaBrowser
 import com.google.common.util.concurrent.ListenableFuture
+import com.maxrave.domain.manager.CarAccentTheme
+import com.maxrave.domain.manager.CarPrefs
+import com.maxrave.domain.manager.DataStoreManager
 import com.maxrave.domain.mediaservice.handler.MediaPlayerHandler
 import com.maxrave.logger.Logger
 import com.maxrave.media3.R
@@ -70,8 +73,10 @@ internal class LibraryTabCarScreen(
 ) : Screen(carContext),
     KoinComponent {
     private val handler: MediaPlayerHandler by inject()
+    private val dataStoreManager: DataStoreManager by inject()
     private val screenScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val bitmapLoader = CoilBitmapLoader(carContext, screenScope)
+    private var accentTheme: CarAccentTheme = CarAccentTheme.CYAN
 
     private var activeTabId: String = SimpleMediaSessionCallback.HOME
 
@@ -103,6 +108,15 @@ internal class LibraryTabCarScreen(
         loadHomeShelves()
         screenScope.launch {
             handler.nowPlaying.collect { invalidate() }
+        }
+        screenScope.launch {
+            dataStoreManager.getString(CarPrefs.ACCENT_THEME).collect { key ->
+                val resolved = CarAccentTheme.fromKey(key)
+                if (resolved != accentTheme) {
+                    accentTheme = resolved
+                    invalidate()
+                }
+            }
         }
     }
 
@@ -400,7 +414,7 @@ internal class LibraryTabCarScreen(
                     .build(),
             )
             // FAB constraint: custom actions must declare a background color
-            .setBackgroundColor(AgCarColors.Accent)
+            .setBackgroundColor(AgCarColors.accentFor(accentTheme))
             .setOnClickListener {
                 screenManager.push(SearchCarScreen(carContext, browserProvider))
             }.build()

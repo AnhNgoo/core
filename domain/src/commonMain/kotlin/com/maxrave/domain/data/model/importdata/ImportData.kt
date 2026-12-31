@@ -127,4 +127,5 @@ data class ImportResult(
     val songsImported: Int,
     val skippedEntries: Int,
     val notFound: Int = 0,
+    val missingTracks: List<String> = emptyList(),
 )

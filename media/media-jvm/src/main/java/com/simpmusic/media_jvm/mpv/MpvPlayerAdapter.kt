@@ -2839,8 +2839,8 @@ class MpvPlayerAdapter(
         targetSpeedRatio: Float = 1.0f,
         targetPitchRatio: Float = 1.0f,
     ) {
-        val steps = 50
-        val delayPerStep = (effectiveDurationMs / steps).coerceAtLeast(20)
+        val steps = (effectiveDurationMs / 35).coerceIn(50, 140)
+        val delayPerStep = (effectiveDurationMs / steps).coerceAtLeast(16)
         // A pure 0..100 attenuation per handle: the user's level rides on the master volume and must
         // come out of the crossfade exactly as it went in.
         val targetVolume = 100
@@ -2904,7 +2904,7 @@ class MpvPlayerAdapter(
                 if (wait > 0) delay(wait)
 
                 val progress = (fadeStart.elapsedNow().inWholeMilliseconds.toFloat() / effectiveDurationMs).coerceIn(0f, 1f)
-                if (step == steps || kotlin.math.abs(progress - lastReportedProgress) >= 0.02f) {
+                if (step == steps || kotlin.math.abs(progress - lastReportedProgress) >= 0.008f) {
                     lastReportedProgress = progress
                     notifyListeners { onCrossfadeProgressChanged(progress) }
                 }

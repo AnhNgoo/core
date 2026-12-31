@@ -80,10 +80,12 @@ internal class SimpMusicCarSession : Session() {
         lifecycle.addObserver(
             object : DefaultLifecycleObserver {
                 override fun onCreate(owner: LifecycleOwner) {
+                    isConnected = true
                     connectAndRegisterPlaybackToken()
                 }
 
                 override fun onDestroy(owner: LifecycleOwner) {
+                    isConnected = false
                     browserFuture?.let { MediaController.releaseFuture(it) }
                     browserFuture = null
                 }
@@ -176,7 +178,11 @@ internal class SimpMusicCarSession : Session() {
         }, mainExecutor)
     }
 
-    private companion object {
+    companion object {
+        @Volatile
+        var isConnected: Boolean = false
+            internal set
+
         private const val TAG = "SimpMusicCarSession"
 
         // Docs-defined action for templated media apps; no library constant as of car-app 1.9.0-alpha01

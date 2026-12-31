@@ -981,10 +981,21 @@ internal class CrossfadeExoPlayerAdapter(
             remote.stop()
             return
         }
+        internalPlayWhenReady = false
         coroutineScope.launch {
             forwardingPlayer.suppressPlaybackEnded = false
+            crossfadeJob?.cancel()
+            crossfadeJob = null
+            fadeTarget = null
+            secondaryPlayer?.let {
+                runCatching { it.release() }
+                secondaryPlayer = null
+                secondaryPlayerFilter = null
+            }
+            setCrossfading(false)
             currentPlayer?.let { player ->
                 Logger.d(TAG, "Stop called")
+                player.playWhenReady = false
                 player.stop()
                 transitionToState(InternalState.IDLE)
                 stopPositionUpdates()
@@ -2364,10 +2375,27 @@ internal class CrossfadeExoPlayerAdapter(
      * instead of fading in under the outgoing song — so the transition takes the normal
      * (non-crossfade) path.
      */
-    private fun isNextTrackVideo(): Boolean = watchVideoEnabled && playlist.getOrNull(getNextMediaItemIndex())?.isVideo() == true
+    // When Android Auto is connected there is no video surface on the car screen, so treat tracks
+    // as audio-only for crossfade even when the user left "watch video" enabled on the phone.
+    private val suppressVideoGuardForCar: Boolean
+        get() = com.maxrave.media3.carapp.SimpMusicCarSession.isConnected
+
+    private fun isNextTrackVideo(): Boolean =
+        !suppressVideoGuardForCar && watchVideoEnabled && playlist.getOrNull(getNextMediaItemIndex())?.isVideo() == true
 
     /** Same skip rule for the CURRENT track: a video should play out to its last frame instead of fading out under the incoming song. */
-    private fun isCurrentTrackVideo(): Boolean = watchVideoEnabled && currentMediaItem?.isVideo() == true
+    private fun isCurrentTrackVideo(): Boolean =
+        !suppressVideoGuardForCar && watchVideoEnabled && currentMediaItem?.isVideo() == true
+
+    @Volatile
+    private var lastCrossfadeSkipLog: String? = null
+
+    private fun logCrossfadeSkipOnce(reason: String) {
+        val key = "${currentMediaItem?.mediaId}:$reason"
+        if (lastCrossfadeSkipLog == key) return
+        lastCrossfadeSkipLog = key
+        Logger.d(TAG, "Crossfade skipped ($key)")
+    }
 
     /** A live broadcast never reaches an end to fade out of, and its "remaining time" is only how far behind the live edge it is. */
     private fun isCurrentTrackLive(): Boolean = currentMediaItem?.mediaId?.let(LiveStreamRegistry::isLive) == true
@@ -2514,6 +2542,7 @@ internal class CrossfadeExoPlayerAdapter(
                     }
                 val nextPlayer: ExoPlayer
                 val nextFilter: CrossfadeFilterAudioProcessor?
+                val wasPrecached = cachedPlayerEntry?.player != null
                 if (cachedPlayerEntry?.player != null) {
                     nextPlayer = cachedPlayerEntry.player
                     nextFilter = cachedPlayerEntry.filter
@@ -2525,6 +2554,18 @@ internal class CrossfadeExoPlayerAdapter(
                     nextFilter = pwf.filter
                     nextPlayer.setMediaItem(nextMediaItem.toMedia3MediaItem(), incomingStartMs)
                     nextPlayer.prepare()
+                }
+                if (!wasPrecached) {
+                    // Wait briefly for a non-precached incoming track to buffer so the user hears
+                    // a real two-track blend instead of fading out into silence.
+                    val waitStart = TimeSource.Monotonic.markNow()
+                    while (
+                        nextPlayer.playbackState == androidx.media3.common.Player.STATE_BUFFERING &&
+                        nextPlayer.playerError == null &&
+                        waitStart.elapsedNow().inWholeMilliseconds < 2500L
+                    ) {
+                        delay(50)
+                    }
                 }
 
                 secondaryPlayer = nextPlayer
@@ -2684,8 +2725,8 @@ internal class CrossfadeExoPlayerAdapter(
         targetSpeedRatio: Float = 1.0f,
         targetPitchRatio: Float = 1.0f,
     ) {
-        val steps = 50 // 50 steps for smooth transition
-        val delayPerStep = (effectiveDurationMs / steps).coerceAtLeast(20) // min 20ms per step
+        val steps = (effectiveDurationMs / 35).coerceIn(50, 140) // smooth ~28-30 Hz updates
+        val delayPerStep = (effectiveDurationMs / steps).coerceAtLeast(16)
         val targetVolume = internalVolume
         val useDjFilter = djCrossfadeEnabled
         val useAutoMixRamp = targetSpeedRatio != 1.0f || targetPitchRatio != 1.0f
@@ -2731,7 +2772,7 @@ internal class CrossfadeExoPlayerAdapter(
                         if (wait > 0) delay(wait)
 
                         val progress = (fadeStart.elapsedNow().inWholeMilliseconds.toFloat() / effectiveDurationMs).coerceIn(0f, 1f)
-                        if (step == steps || kotlin.math.abs(progress - lastReportedProgress) >= 0.02f) {
+                        if (step == steps || kotlin.math.abs(progress - lastReportedProgress) >= 0.008f) {
                             lastReportedProgress = progress
                             listeners.forEach { it.onCrossfadeProgressChanged(progress) }
                         }
@@ -3442,49 +3483,44 @@ internal class CrossfadeExoPlayerAdapter(
                                     !isCrossfading &&
                                     player.isPlaying &&
                                     dur > 0 &&
-                                    pos > 0 &&
-                                    !isCurrentTrackVideo() &&
-                                    !isNextTrackVideo() &&
-                                    !isCurrentTrackLive() &&
-                                    !isNextTrackLive() &&
-                                    !isCurrentTrackTooShortForCrossfade() &&
-                                    !isWithinAlbum()
+                                    pos > 0
                                 ) {
-                                    // Account for playback speed: at higher speed, media time
-                                    // is consumed faster, so wall-clock remaining is shorter
-                                    val speed = internalPlaybackSpeed.coerceAtLeast(0.1f)
-                                    val timeRemaining = ((dur - pos) / speed).toLong()
-                                    val nextVideoId = playlist.getOrNull(getNextMediaItemIndex())?.mediaId
-                                    val isPrecached = nextVideoId != null && precachedPlayers.containsKey(nextVideoId)
-                                    // If next track is precached, trigger at exactly crossfadeDurationMs.
-                                    // If NOT precached, trigger 3s earlier to allow preparation time.
-                                    val preparationBufferMs = if (isPrecached) 0L else 3000L
-                                    val isAutoMode = crossfadeDurationMs == DataStoreManager.CROSSFADE_DURATION_AUTO
-                                    val currentVideoId = playlist.getOrNull(localCurrentMediaItemIndex)?.mediaId ?: ""
-                                    if (isAutoMode) measureTrackStructures(currentVideoId, nextVideoId ?: "")
-                                    val plan = if (isAutoMode) transitionPlan(currentVideoId, nextVideoId ?: "") else null
-                                    // In Auto mode, calculate beat-quantized duration for trigger threshold.
-                                    val resolvedDurationMs =
-                                        if (isAutoMode) {
-                                            resolveAutoCrossfadeDurationMs(currentVideoId, nextVideoId ?: "")
-                                        } else {
-                                            crossfadeDurationMs
-                                        }
-                                    val triggerThreshold = resolvedDurationMs.toLong() + preparationBufferMs
-                                    // A placed fade starts when the outgoing track reaches its window,
-                                    // with no preparation lead: the incoming track must not start early,
-                                    // or its drop misses the phrase end. Past the window (a seek) it falls
-                                    // back to the end of the track.
-                                    val reached =
-                                        if (plan != null && pos < plan.outgoingEndMs) {
-                                            pos >= plan.outgoingStartMs
-                                        } else {
-                                            timeRemaining in 1..triggerThreshold
-                                        }
-                                    if (reached) {
-                                        if (hasNextMediaItem()) {
-                                            val nextIndex = getNextMediaItemIndex()
-                                            triggerCrossfadeTransition(nextIndex)
+                                    when {
+                                        isCurrentTrackVideo() -> logCrossfadeSkipOnce("current-video")
+                                        isNextTrackVideo() -> logCrossfadeSkipOnce("next-video")
+                                        isCurrentTrackLive() -> logCrossfadeSkipOnce("current-live")
+                                        isNextTrackLive() -> logCrossfadeSkipOnce("next-live")
+                                        isCurrentTrackTooShortForCrossfade() -> logCrossfadeSkipOnce("too-short")
+                                        isWithinAlbum() -> logCrossfadeSkipOnce("within-album")
+                                        else -> {
+                                            // Account for playback speed: at higher speed, media time
+                                            // is consumed faster, so wall-clock remaining is shorter
+                                            val speed = internalPlaybackSpeed.coerceAtLeast(0.1f)
+                                            val timeRemaining = ((dur - pos) / speed).toLong()
+                                            val nextVideoId = playlist.getOrNull(getNextMediaItemIndex())?.mediaId
+                                            val isPrecached = nextVideoId != null && precachedPlayers.containsKey(nextVideoId)
+                                            val preparationBufferMs = if (isPrecached) 0L else 3000L
+                                            val isAutoMode = crossfadeDurationMs == DataStoreManager.CROSSFADE_DURATION_AUTO
+                                            val currentVideoId = playlist.getOrNull(localCurrentMediaItemIndex)?.mediaId ?: ""
+                                            if (isAutoMode) measureTrackStructures(currentVideoId, nextVideoId ?: "")
+                                            val plan = if (isAutoMode) transitionPlan(currentVideoId, nextVideoId ?: "") else null
+                                            val resolvedDurationMs =
+                                                if (isAutoMode) {
+                                                    resolveAutoCrossfadeDurationMs(currentVideoId, nextVideoId ?: "")
+                                                } else {
+                                                    crossfadeDurationMs
+                                                }
+                                            val triggerThreshold = resolvedDurationMs.toLong() + preparationBufferMs
+                                            val reached =
+                                                if (plan != null && pos < plan.outgoingEndMs) {
+                                                    pos >= plan.outgoingStartMs
+                                                } else {
+                                                    timeRemaining in 1..triggerThreshold
+                                                }
+                                            if (reached && hasNextMediaItem()) {
+                                                val nextIndex = getNextMediaItemIndex()
+                                                triggerCrossfadeTransition(nextIndex)
+                                            }
                                         }
                                     }
                                 }

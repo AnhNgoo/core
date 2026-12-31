@@ -41,4 +41,16 @@ class CarQueueTest {
         assertEquals(IntRange.EMPTY, CarQueue.page(5, -1, 2))
         assertEquals(IntRange.EMPTY, CarQueue.page(5, 0, 0))
     }
+
+    @Test
+    fun `history window includes recently played tracks before current row`() {
+        // Queue of 12 tracks, playing index 6, host budget 8, historyLead 3 -> starts at 3 (3,4,5 played, 6 current, 7..10 next).
+        assertEquals(3 until 11, CarQueue.windowWithHistory(12, 6, 8, page = 0, historyLead = 3))
+        // Paging backwards from page 0 shows earlier played tracks.
+        assertEquals(0 until 3, CarQueue.windowWithHistory(12, 6, 8, page = -1, historyLead = 3))
+        // Small host budget clamps historyLead to budget/2 so current track stays visible.
+        assertEquals(4 until 8, CarQueue.windowWithHistory(12, 6, 4, page = 0, historyLead = 3))
+        // Empty queue stays empty.
+        assertEquals(IntRange.EMPTY, CarQueue.windowWithHistory(0, -1, 6))
+    }
 }

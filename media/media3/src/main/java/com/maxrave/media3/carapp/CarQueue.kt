@@ -4,6 +4,28 @@ package com.maxrave.media3.carapp
 internal object CarQueue {
     const val ROOT = "queue"
 
+    /**
+     * Window covering previously played tracks before [currentIndex] as well as upcoming tracks.
+     * Kept separate from [window] so callers needing upcoming-only keep deterministic paging.
+     */
+    fun windowWithHistory(size: Int, currentIndex: Int, limit: Int, page: Int = 0, historyLead: Int = 3): IntRange {
+        if (size <= 0) return IntRange.EMPTY
+        val budget = limit.coerceAtLeast(1)
+        val anchor =
+            if (currentIndex in 0 until size) {
+                (currentIndex - historyLead.coerceIn(0, budget / 2)).coerceAtLeast(0)
+            } else {
+                0
+            }
+        val offset = anchor + page.toLong() * budget
+        return if (offset < 0L) {
+            0 until minOf(size.toLong(), offset + budget).toInt().coerceAtLeast(0)
+        } else {
+            val clamped = offset.coerceAtMost((size - 1).toLong())
+            clamped.toInt() until minOf(size.toLong(), clamped + budget).toInt()
+        }
+    }
+
     fun window(size: Int, currentIndex: Int, limit: Int, page: Int = 0): IntRange {
         if (size <= 0) return IntRange.EMPTY
         val start = currentIndex.takeIf { it in 0 until size } ?: 0

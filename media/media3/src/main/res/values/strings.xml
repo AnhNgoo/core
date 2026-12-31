@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="car_queue">Up next</string>
+    <string name="car_queue">Queue</string>
     <string name="car_queue_empty">Queue is empty</string>
     <string name="car_search_hint">Search songs</string>
     <string name="car_no_results">No results</string>
@@ -8,6 +8,7 @@
     <string name="car_queue_previous">Previous page</string>
     <string name="car_queue_next">Next page</string>
     <string name="car_now_playing">Playing: %1$s</string>
+    <string name="car_previously_played">Played: %1$s</string>
     <string name="liked">Liked</string>
     <string name="like">Like</string>
     <string name="radio">Radio</string>
@@ -32,7 +33,7 @@
     <string name="pinned">Pinned</string>
     <string name="quick_add">Quick add</string>
     <string name="quick_add_done">Added to %1$s</string>
-    <string name="quick_add_not_set">Pick a Quick-add playlist in SimpMusic, Settings, Android Auto</string>
+    <string name="quick_add_not_set">Pick a Quick-add playlist in AG Player, Settings, Android Auto</string>
     <string name="quick_add_failed">Couldn\'t add this song</string>
     <string name="nothing_playing">Nothing is playing</string>
     <string name="car_recently_played">Recently played</string>

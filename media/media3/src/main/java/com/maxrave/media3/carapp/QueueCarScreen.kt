@@ -95,10 +95,9 @@ internal class QueueCarScreen(
         val tracks = queue?.listTracks.orEmpty()
         val maxRows = carContext.listContentLimit()
 
-        // A null playingRowId means no local row is playing (e.g. a remote guest).
-        // Matching video IDs would incorrectly mark a duplicate as current.
+        // Show recently played tracks right above the current row plus all upcoming tracks.
         val currentIndex = queue?.playingIndex ?: -1
-        val window = CarQueue.window(tracks.size, currentIndex, maxRows, page)
+        val window = CarQueue.windowWithHistory(tracks.size, currentIndex, maxRows, page)
         val visibleTracks = window.map { tracks[it] }
         val artworkItems = visibleTracks.map { track ->
             MediaItem.Builder().setMediaId(track.videoId).setMediaMetadata(
@@ -114,6 +113,7 @@ internal class QueueCarScreen(
         visibleTracks.forEachIndexed { offset, track ->
             val index = window.first + offset
             val isPlaying = index == currentIndex
+            val isPlayed = currentIndex >= 0 && index < currentIndex
             itemListBuilder.addItem(
                 Row
                     .Builder()
@@ -121,10 +121,10 @@ internal class QueueCarScreen(
                     .apply {
                         artwork[track.videoId]?.let { setImage(it) }
                         val artists = track.artists?.joinToString(", ") { it.name }.orEmpty()
-                        if (isPlaying) {
-                            addText(carContext.nowPlayingText(artists))
-                        } else if (artists.isNotBlank()) {
-                            addText(artists)
+                        when {
+                            isPlaying -> addText(carContext.nowPlayingText(artists))
+                            isPlayed -> addText(carContext.getString(R.string.car_previously_played, artists))
+                            artists.isNotBlank() -> addText(artists)
                         }
                     }.setOnClickListener {
                         handler.playFromQueue(track, index)
@@ -150,7 +150,7 @@ internal class QueueCarScreen(
                     .setStartHeaderAction(Action.BACK)
                     .setTitle(queue?.playlistName?.takeIf { it.isNotBlank() } ?: carContext.getString(R.string.car_queue))
                     .apply {
-                        if (page > 0) {
+                        if (!window.isEmpty() && window.first > 0) {
                             addEndHeaderAction(Action.Builder().setTitle(carContext.getString(R.string.car_queue_previous)).setOnClickListener { page--; invalidate() }.build())
                         }
                         if (!window.isEmpty() && window.last < tracks.lastIndex) {

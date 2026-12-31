@@ -114,6 +114,13 @@ internal class SimpleMediaService :
                     simpleMediaSessionCallback,
                 )
         }
+        (simpleMediaSessionCallback as? com.maxrave.media3.service.callback.SimpleMediaSessionCallback)?.onStopRequested = {
+            Logger.w("Service", "Voice/session stop requested — clearing foreground notification and stopping service")
+            player.playWhenReady = false
+            player.stop()
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
 
         simpleMediaServiceHandler.onUpdateNotification = { list ->
             val commandButtonList = list.map { it.toCommandButton(this) }

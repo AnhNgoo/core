@@ -149,8 +149,11 @@ internal class SimpleMediaSessionCallback(
 
     private fun carQueueTracks(): List<Track> {
         val queue = mediaPlayerHandler.queueData.value?.data ?: return emptyList()
-        return queue.listTracks.drop(queue.playingIndex.coerceAtLeast(0)).filter { it.rowId != 0L }
+        // Expose full queue including previously played tracks so drivers can see & replay history.
+        return queue.listTracks.filter { it.rowId != 0L }
     }
+
+    var onStopRequested: (() -> Unit)? = null
 
     var toggleLike: () -> Unit = {
         mediaPlayerHandler.toggleLike()
@@ -218,6 +221,13 @@ internal class SimpleMediaSessionCallback(
         // song and then, reading the position as 0, went to the song before. The handler path, not
         // Media3's, is the one kept because while casting the session player is the receiver, whose
         // queue starts at the current song, so Media3's Previous could never reach the song before.
+        if (playerCommand == Player.COMMAND_STOP) {
+            scope.launch(Dispatchers.Main) {
+                mediaPlayerHandler.onPlayerEvent(PlayerEvent.Stop)
+                onStopRequested?.invoke()
+            }
+            return SessionResult.RESULT_SUCCESS
+        }
         val event =
             when (playerCommand) {
                 COMMAND_SEEK_TO_NEXT, COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> PlayerEvent.Next
@@ -539,18 +549,26 @@ internal class SimpleMediaSessionCallback(
 
                     CarQueue.ROOT -> {
                         // Classic hosts cannot read the dual-player adapter's one-item timeline.
-                        // Stable row IDs preserve duplicate songs and reject stale removed rows.
+                        // Include previously played, current, and upcoming tracks with stable row IDs.
                         val tracks = carQueueTracks()
-                        val playingRowId = mediaPlayerHandler.queueData.value?.data?.playingRowId
+                        val queue = mediaPlayerHandler.queueData.value?.data
+                        val playingRowId = queue?.playingRowId
+                        val currentPos =
+                            playingRowId?.let { id -> tracks.indexOfFirst { it.rowId == id } }
+                                ?: -1
                         CarQueue.page(tracks.size, page, pageSize).map { index ->
                             val track = tracks[index]
                             val item = track.toMediaItemWithoutPath()
+                            val subtitle = item.mediaMetadata.subtitle?.toString().orEmpty()
                             item.buildUpon()
                                 .setMediaId("${CarQueue.ROOT}/${track.rowId}")
                                 .setMediaMetadata(
                                     item.mediaMetadata.buildUpon().apply {
-                                        if (track.rowId == playingRowId) {
-                                            setSubtitle(context.getString(R.string.car_now_playing, item.mediaMetadata.subtitle?.toString().orEmpty()))
+                                        when {
+                                            track.rowId == playingRowId ->
+                                                setSubtitle(context.getString(R.string.car_now_playing, subtitle))
+                                            currentPos >= 0 && index < currentPos ->
+                                                setSubtitle(context.getString(R.string.car_previously_played, subtitle))
                                         }
                                     }.build(),
                                 ).build()
@@ -818,11 +836,13 @@ internal class SimpleMediaSessionCallback(
      * the queue, or plays Favorites when there is none to resume.
      */
     private suspend fun playFromVoice(request: MediaItem.RequestMetadata): Boolean {
-        val query = request.searchQuery.orEmpty().trim()
+        val rawQuery = request.searchQuery.orEmpty().trim()
+        // Strip common Vietnamese/English assistant filler prefixes so YouTube search matches cleanly.
+        val query = cleanVoiceQuery(rawQuery)
 
         fun extra(key: String) = request.extras?.getString(key)?.ifBlank { null }
 
-        Logger.i(TAG, "Voice request: \"$query\", extras ${request.extras?.keySet()}")
+        Logger.i(TAG, "Voice request: \"$query\" (raw=\"$rawQuery\"), extras ${request.extras?.keySet()}")
         if (query.isEmpty()) {
             scope.launch {
                 if (!mediaPlayerHandler.restoreQueueAndPlay()) playFromCar("$FAVORITE/$PLAY_ALL")
@@ -1263,5 +1283,39 @@ internal class SimpleMediaSessionCallback(
         const val SEARCH_DEBOUNCE_MS = 800L
         const val SEARCH_REUSE_MS = 10_000L
         const val MEDIA_SEARCH_SUPPORTED = "android.media.browse.SEARCH_SUPPORTED"
+
+        private val VOICE_FILLER_PREFIXES =
+            listOf(
+                "phát bài hát ",
+                "phát bài ",
+                "mở bài hát ",
+                "mở bài ",
+                "bật bài hát ",
+                "bật bài ",
+                "nghe bài ",
+                "tìm bài hát ",
+                "tìm bài ",
+                "play song ",
+                "play ",
+            )
+
+        private val VOICE_MUSIC_VERBS =
+            listOf("phát ", "mở ", "bật ", "tìm ")
+
+        internal fun cleanVoiceQuery(raw: String): String {
+            var q = raw.trim()
+            val lower = q.lowercase()
+            for (prefix in VOICE_FILLER_PREFIXES) {
+                if (lower.startsWith(prefix) && q.length > prefix.length) {
+                    return q.substring(prefix.length).trim()
+                }
+            }
+            for (verb in VOICE_MUSIC_VERBS) {
+                if (lower.startsWith("${verb}nhạc ") && q.length > verb.length + 5) {
+                    return q.substring(verb.length).trim()
+                }
+            }
+            return q
+        }
     }
 }

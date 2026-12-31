@@ -139,94 +139,9 @@ class MpvPlayerAdapter(
      */
     val videoShown = MutableStateFlow(if (MpvVideoFrameSource.publishesFrames) null else false)
 
-    init {
-        if (MpvLibrary.INSTANCE == null) {
-            Logger.e(TAG, "libmpv not available — playback will fail until mpv is installed.")
-        }
-        evenVolume.start()
-
-        // A precached track holds the link it was opened with, direct or through StreamRelay as the
-        // settings were then, and keeps using it for every later read: after a change of proxy, Secure
-        // DNS or "Downloaded music only" it is dropped and precached again under the new settings.
-        coroutineScope.launch {
-            AppNetwork.settings
-                .map { Triple(it.proxy, it.dohUrl, it.offlineOnly) }
-                .distinctUntilChanged()
-                .drop(1)
-                .collect {
-                    cancelPrecaching()
-                    clearPrecacheExceptCurrentInternal()
-                    triggerPrecachingInternal()
-                }
-        }
-
-        coroutineScope.launch {
-            RemoteOutputs.active.collectLatest { renderer ->
-                if (renderer !== remote) {
-                    if (remote != null) leaveRemote()
-                    if (renderer != null) enterRemote(renderer)
-                }
-                renderer?.status?.collect { status -> onRemoteStatus(renderer, status) }
-            }
-        }
-
-        // Load crossfade settings
-        coroutineScope.launch {
-            dataStoreManager.crossfadeEnabled.collect { enabled ->
-                crossfadeEnabled = (enabled == DataStoreManager.TRUE)
-                Logger.d(TAG, "Crossfade enabled: $crossfadeEnabled")
-            }
-        }
-
-        coroutineScope.launch {
-            dataStoreManager.crossfadeDuration.collect { duration ->
-                crossfadeDurationMs = duration
-                Logger.d(TAG, "Crossfade duration: $crossfadeDurationMs ms")
-            }
-        }
-
-        coroutineScope.launch {
-            dataStoreManager.crossfadeDjMode.collect { enabled ->
-                djCrossfadeEnabled = (enabled == DataStoreManager.TRUE)
-                Logger.d(TAG, "DJ crossfade mode: $djCrossfadeEnabled")
-            }
-        }
-
-        coroutineScope.launch {
-            dataStoreManager.watchVideoInsteadOfPlayingAudio.collect { enabled ->
-                watchVideoEnabled = (enabled == DataStoreManager.TRUE)
-                Logger.d(TAG, "Watch video enabled: $watchVideoEnabled")
-            }
-        }
-
-        coroutineScope.launch {
-            dataStoreManager.crossfadeSkipAlbum.collect { enabled ->
-                skipCrossfadeInAlbum = (enabled == DataStoreManager.TRUE)
-                Logger.d(TAG, "Skip crossfade inside album: $skipCrossfadeInAlbum")
-            }
-        }
-
-        coroutineScope.launch {
-            dataStoreManager
-                .getString(DesktopAudioPrefs.OWN_VOLUME)
-                .map { it == DataStoreManager.TRUE }
-                .distinctUntilChanged()
-                .collect { enabled ->
-                    ownVolumeEnabled = enabled
-                    forEachLiveHandle { it.setOwnVolume(enabled) }
-                }
-        }
-
-        // No window on screen, or none that shows a video: stop decoding it on the handles that need not, and pick it
-        // back up when that changes. Handles created meanwhile get the same in applyPlaybackLevels().
-        // drop(1): the current value needs nothing done, and acting on it here could run before the
-        // handle collections below are initialised.
-        coroutineScope.launch {
-            combine(AppOnScreen.onScreen, videoShown) { onScreen, shown -> onScreen to shown }
-                .drop(1)
-                .collect { updateVideoDecoding() }
-        }
-    }
+    // Observers start in the init block below, after precachedPlayers and the other handle
+    // collections have been initialized — starting them here races DataStore emissions on
+    // background threads against field initialization.
 
     // ========== State Management ==========
     private val listeners = mutableListOf<MediaPlayerListener>()
@@ -1589,6 +1504,92 @@ class MpvPlayerAdapter(
     override val activeOutput: StateFlow<AudioOutput?> = _activeOutput.asStateFlow()
 
     init {
+        if (MpvLibrary.INSTANCE == null) {
+            Logger.e(TAG, "libmpv not available — playback will fail until mpv is installed.")
+        }
+        // Started only after precachedPlayers, remote, and all handle collections above are initialized.
+        evenVolume.start()
+
+        // A precached track holds the link it was opened with, direct or through StreamRelay as the
+        // settings were then, and keeps using it for every later read: after a change of proxy, Secure
+        // DNS or "Downloaded music only" it is dropped and precached again under the new settings.
+        coroutineScope.launch {
+            AppNetwork.settings
+                .map { Triple(it.proxy, it.dohUrl, it.offlineOnly) }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect {
+                    cancelPrecaching()
+                    clearPrecacheExceptCurrentInternal()
+                    triggerPrecachingInternal()
+                }
+        }
+
+        coroutineScope.launch {
+            RemoteOutputs.active.collectLatest { renderer ->
+                if (renderer !== remote) {
+                    if (remote != null) leaveRemote()
+                    if (renderer != null) enterRemote(renderer)
+                }
+                renderer?.status?.collect { status -> onRemoteStatus(renderer, status) }
+            }
+        }
+
+        // Load crossfade settings
+        coroutineScope.launch {
+            dataStoreManager.crossfadeEnabled.collect { enabled ->
+                crossfadeEnabled = (enabled == DataStoreManager.TRUE)
+                Logger.d(TAG, "Crossfade enabled: $crossfadeEnabled")
+            }
+        }
+
+        coroutineScope.launch {
+            dataStoreManager.crossfadeDuration.collect { duration ->
+                crossfadeDurationMs = duration
+                Logger.d(TAG, "Crossfade duration: $crossfadeDurationMs ms")
+            }
+        }
+
+        coroutineScope.launch {
+            dataStoreManager.crossfadeDjMode.collect { enabled ->
+                djCrossfadeEnabled = (enabled == DataStoreManager.TRUE)
+                Logger.d(TAG, "DJ crossfade mode: $djCrossfadeEnabled")
+            }
+        }
+
+        coroutineScope.launch {
+            dataStoreManager.watchVideoInsteadOfPlayingAudio.collect { enabled ->
+                watchVideoEnabled = (enabled == DataStoreManager.TRUE)
+                Logger.d(TAG, "Watch video enabled: $watchVideoEnabled")
+            }
+        }
+
+        coroutineScope.launch {
+            dataStoreManager.crossfadeSkipAlbum.collect { enabled ->
+                skipCrossfadeInAlbum = (enabled == DataStoreManager.TRUE)
+                Logger.d(TAG, "Skip crossfade inside album: $skipCrossfadeInAlbum")
+            }
+        }
+
+        coroutineScope.launch {
+            dataStoreManager
+                .getString(DesktopAudioPrefs.OWN_VOLUME)
+                .map { it == DataStoreManager.TRUE }
+                .distinctUntilChanged()
+                .collect { enabled ->
+                    ownVolumeEnabled = enabled
+                    forEachLiveHandle { it.setOwnVolume(enabled) }
+                }
+        }
+
+        // No window on screen, or none that shows a video: stop decoding it on the handles that need not, and pick it
+        // back up when that changes. Handles created meanwhile get the same in applyPlaybackLevels().
+        coroutineScope.launch {
+            combine(AppOnScreen.onScreen, videoShown) { onScreen, shown -> onScreen to shown }
+                .drop(1)
+                .collect { updateVideoDecoding() }
+        }
+
         // Nothing tells when the system's default device changes, so it is asked, and only while somebody
         // wants to know.
         coroutineScope.launch {

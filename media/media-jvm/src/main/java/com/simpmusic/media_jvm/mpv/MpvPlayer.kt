@@ -288,6 +288,12 @@ class MpvPlayer private constructor(
             //   ../src/allocator.c:139: sixel_allocator_malloc: Assertion `allocator' failed.
             // Also covers what VLC's "--quiet" / "--no-video-title-show" did.
             option("terminal", "no")
+            if (!audioOnly) {
+                // Keep software-rendered MV locked to audio clock so video cannot lag 5-10s behind.
+                optionalOption("video-sync", "audio")
+                optionalOption("framedrop", "decoder+vo")
+                optionalOption("hr-seek-framedrop", "yes")
+            }
             // We resolve stream URLs ourselves via StreamRepository, so mpv must never invoke its
             // ytdl_hook Lua script (seen firing as "Running hook: ytdl_hook/on_load"). Leaving it on
             // means mpv shells out to youtube-dl/yt-dlp behind our back on every loadfile.
@@ -949,7 +955,13 @@ class MpvPlayer private constructor(
 
     private fun applyVideoSuspended() {
         setPropertyString("vid", if (videoSuspended) "no" else shownVideo)
-        if (videoSuspended) videoFrames?.hasPicture = false
+        if (videoSuspended) {
+            videoFrames?.hasPicture = false
+        } else if (shownVideo != "no") {
+            // Re-sync to the nearest keyframe immediately so reopening the panel never stays black
+            // or drifts behind audio waiting for the next GOP.
+            command("seek", "0", "relative+keyframes")
+        }
     }
 
     // The player thread suspends, and the event pump tells when the video was read.

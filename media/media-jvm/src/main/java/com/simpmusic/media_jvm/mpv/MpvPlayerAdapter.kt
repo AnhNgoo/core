@@ -2868,12 +2868,9 @@ class MpvPlayerAdapter(
         // Track the last quantized speed/pitch so we skip redundant native updates.
         var lastOutgoingSpeed = -1f
         var lastOutgoingPitch = -1f
+        var lastReportedProgress = -1f
 
         try {
-            // Each step waits for its own mark from the fade's start, not a fixed delay after the previous
-            // step's work, so the time spent retuning the players never adds up and the fade ends at
-            // effectiveDurationMs, where the plan lands the incoming drop. Waiting a full step after every
-            // step (the last one included) ran a 22.4 s fade about 1.4 s long.
             val fadeStart = TimeSource.Monotonic.markNow()
             for (step in 0..steps) {
                 currentCoroutineContext().ensureActive()
@@ -2881,6 +2878,10 @@ class MpvPlayerAdapter(
                 if (wait > 0) delay(wait)
 
                 val progress = (fadeStart.elapsedNow().inWholeMilliseconds.toFloat() / effectiveDurationMs).coerceIn(0f, 1f)
+                if (step == steps || kotlin.math.abs(progress - lastReportedProgress) >= 0.02f) {
+                    lastReportedProgress = progress
+                    notifyListeners { onCrossfadeProgressChanged(progress) }
+                }
                 val angle = progress * Math.PI / 2.0
 
                 val fadeOutVolume = (targetVolume * kotlin.math.cos(angle)).toInt()
@@ -2955,6 +2956,22 @@ class MpvPlayerAdapter(
                     setCrossfading(false)
                 }
             }
+            notifyListeners { onCrossfadeProgressChanged(0f) }
+        } catch (e: Exception) {
+            // Never let a transient native/audio failure leave isCrossfading stuck true forever.
+            Logger.e(TAG, "Crossfade failed mid-transition: ${e.message}", e)
+            outgoingPlayer?.endCrossfadeAudio()
+            nextPlayer.endCrossfadeAudio()
+            if (currentPlayer !== nextPlayer) {
+                runCatching { nextPlayer.release() }
+            }
+            if (secondaryPlayer === nextPlayer) {
+                secondaryPlayer = null
+            }
+            fadeTarget = null
+            setCrossfading(false)
+            notifyListeners { onCrossfadeProgressChanged(0f) }
+            startPositionUpdates()
         }
     }
 
@@ -2965,42 +2982,43 @@ class MpvPlayerAdapter(
         Logger.d(TAG, "Crossfade complete, swapping players")
 
         stopPositionUpdates()
-
-        // Cleanup old current player
-        currentPlayer?.let { oldPlayer ->
-            try {
-                oldPlayer.release()
-            } catch (e: Exception) {
-                Logger.w(TAG, "Error cleaning up old player: ${e.message}")
+        try {
+            // Cleanup old current player
+            currentPlayer?.let { oldPlayer ->
+                try {
+                    oldPlayer.release()
+                } catch (e: Exception) {
+                    Logger.w(TAG, "Error cleaning up old player: ${e.message}")
+                }
             }
+
+            // Promote secondary to current
+            currentPlayer = nextPlayer
+            currentPlayerIsVideo = nextPlayer.videoFrames != null
+            _currentVideoFrames.value = nextPlayer.videoFrames
+            secondaryPlayer = null
+
+            // Now set up the full event listener on the new current player
+            // (replaces the minimal crossfade error listener)
+            setupPlayerEventsInternal(nextPlayer)
+
+            // Ensure correct volume, and drop the high-pass this player faded in under so it is back to
+            // untouched playback.
+            currentPlayer?.applyPlaybackLevels()
+            currentPlayer?.setFadeVolume(100)
+            currentPlayer?.endCrossfadeAudio()
+
+            // Reset state
+            setCrossfading(false)
+            notifyListeners { onCrossfadeProgressChanged(0f) }
+            transitionToState(InternalState.PLAYING)
+
+            // Trigger next precache
+            triggerPrecachingInternal()
+        } finally {
+            // Always restart position polling so progress and subsequent crossfades can never freeze.
+            startPositionUpdates()
         }
-
-        // Promote secondary to current
-        currentPlayer = nextPlayer
-        currentPlayerIsVideo = nextPlayer.videoFrames != null
-        _currentVideoFrames.value = nextPlayer.videoFrames
-        secondaryPlayer = null
-
-        // Now set up the full event listener on the new current player
-        // (replaces the minimal crossfade error listener)
-        setupPlayerEventsInternal(nextPlayer)
-
-        // Ensure correct volume, and drop the high-pass this player faded in under so it is back to
-        // untouched playback. (Its speed/pitch were never moved — only the outgoing track is
-        // adjusted — but restore them anyway, mirroring the Android finalize path.)
-        currentPlayer?.applyPlaybackLevels()
-        currentPlayer?.setFadeVolume(100)
-        currentPlayer?.endCrossfadeAudio()
-
-        // Reset state
-        setCrossfading(false)
-        transitionToState(InternalState.PLAYING)
-
-        // Start position tracking
-        startPositionUpdates()
-
-        // Trigger next precache
-        triggerPrecachingInternal()
     }
 
     // ========== AutoMix / DJ metadata ==========

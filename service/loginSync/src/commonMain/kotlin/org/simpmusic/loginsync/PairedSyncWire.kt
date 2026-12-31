@@ -50,6 +50,7 @@ object PairedSyncWire {
     internal const val SYNC = "sync"
     internal const val UNPAIR = "unpair"
     internal const val LOGINS = "logins"
+    internal const val PLAYBACK = "playback"
     internal const val PROBE = "probe"
 
     internal val PROBE_MAGIC = "SMSYNC1?".encodeToByteArray()
@@ -72,6 +73,19 @@ object PairedSyncWire {
 
     internal fun gunzip(packed: ByteArray): ByteArray? = gunzipBytes(packed, MAX_PLAIN_BYTES)
 }
+
+@Serializable
+data class PlaybackSnapshotWire(
+    val deviceName: String = "",
+    val videoId: String = "",
+    val title: String = "",
+    val artists: List<String> = emptyList(),
+    val artworkUrl: String? = null,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val isPlaying: Boolean = false,
+    val updatedAtMs: Long = 0L,
+)
 
 @Serializable
 data class PhoneHello(

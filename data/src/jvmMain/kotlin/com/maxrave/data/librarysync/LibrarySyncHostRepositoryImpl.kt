@@ -30,6 +30,8 @@ import com.maxrave.domain.data.model.librarysync.LibrarySyncPairingState
 import com.maxrave.domain.data.model.librarysync.LibrarySyncProblem
 import com.maxrave.domain.data.model.librarysync.LibrarySyncState
 import com.maxrave.domain.data.model.librarysync.PendingSettings
+import com.maxrave.domain.data.model.librarysync.PlaybackHandoffBus
+import com.maxrave.domain.data.model.librarysync.PlaybackSnapshot
 import com.maxrave.domain.data.model.librarysync.ReceivedLogins
 import com.maxrave.domain.data.model.librarysync.SyncPeer
 import com.maxrave.domain.data.model.loginsync.LoginSyncService
@@ -55,6 +57,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.simpmusic.loginsync.PairedSyncServer
 import org.simpmusic.loginsync.PairedSyncWire
 import org.simpmusic.loginsync.PhoneHello
+import org.simpmusic.loginsync.PlaybackSnapshotWire
 import org.simpmusic.loginsync.SyncPairInvite
 import org.simpmusic.loginsync.keyFromHex
 import org.simpmusic.loginsync.newPairingKey
@@ -368,5 +371,46 @@ internal class LibrarySyncHostRepositoryImpl(
 
     override fun answerLogins(accept: Boolean) {
         loginAnswer?.complete(accept)
+    }
+
+    override suspend fun onPlayback(
+        phoneId: String,
+        payload: ByteArray,
+    ): ByteArray {
+        val phone = prefs.current().phones.firstOrNull { it.phoneId == phoneId }
+        runCatching {
+            val remote = loginSyncJson.decodeFromString(PlaybackSnapshotWire.serializer(), payload.decodeToString())
+            if (remote.videoId.isNotBlank() && remote.title.isNotBlank()) {
+                PlaybackHandoffBus.updateRemote(
+                    PlaybackSnapshot(
+                        deviceName = remote.deviceName.ifBlank { phone?.name.orEmpty() },
+                        videoId = remote.videoId,
+                        title = remote.title,
+                        artists = remote.artists,
+                        artworkUrl = remote.artworkUrl,
+                        positionMs = remote.positionMs,
+                        durationMs = remote.durationMs,
+                        isPlaying = remote.isPlaying,
+                        updatedAtMs = remote.updatedAtMs,
+                    ),
+                )
+            } else {
+                PlaybackHandoffBus.updateRemote(null)
+            }
+        }
+        val local = PlaybackHandoffBus.local.value
+        val reply =
+            PlaybackSnapshotWire(
+                deviceName = local.deviceName.ifBlank { System.getProperty("os.name").orEmpty() },
+                videoId = local.videoId,
+                title = local.title,
+                artists = local.artists,
+                artworkUrl = local.artworkUrl,
+                positionMs = local.positionMs,
+                durationMs = local.durationMs,
+                isPlaying = local.isPlaying,
+                updatedAtMs = local.updatedAtMs,
+            )
+        return loginSyncJson.encodeToString(PlaybackSnapshotWire.serializer(), reply).encodeToByteArray()
     }
 }

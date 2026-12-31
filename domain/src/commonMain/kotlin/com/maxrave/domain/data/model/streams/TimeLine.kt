@@ -25,6 +25,7 @@ data class TimeLine(
     val bufferedPercent: Int,
     val loading: Boolean = true,
     val isCrossfading: Boolean = false,
+    val crossfadeProgress: Float = 0f,
     // A live stream has no length: `total` means nothing, and seek bars show LIVE instead.
     val isLive: Boolean = false,
 )

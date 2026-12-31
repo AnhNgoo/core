@@ -58,6 +58,8 @@ interface MediaPlayerListener {
 
     fun onCrossfadeStateChanged(isCrossfading: Boolean) {}
 
+    fun onCrossfadeProgressChanged(progress: Float) {}
+
     fun onVolumeChanged(volume: Float) {}
 
     fun onCastStateChanged(castState: GenericCastState) {}

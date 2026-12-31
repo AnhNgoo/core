@@ -287,6 +287,7 @@ data class ControlState(
     val isPreviousAvailable: Boolean,
     val isCrossfading: Boolean,
     val volume: Float, // 0f..1f
+    val crossfadeProgress: Float = 0f,
 )
 
 data class NowPlayingTrackState(

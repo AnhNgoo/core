@@ -32,6 +32,8 @@ import com.maxrave.domain.data.model.librarysync.LibrarySyncException
 import com.maxrave.domain.data.model.librarysync.LibrarySyncProblem
 import com.maxrave.domain.data.model.librarysync.LibrarySyncState
 import com.maxrave.domain.data.model.librarysync.PendingSettings
+import com.maxrave.domain.data.model.librarysync.PlaybackHandoffBus
+import com.maxrave.domain.data.model.librarysync.PlaybackSnapshot
 import com.maxrave.domain.data.model.librarysync.SyncPeer
 import com.maxrave.domain.data.model.loginsync.DesktopInfo
 import com.maxrave.domain.data.model.loginsync.LoginSyncService
@@ -54,6 +56,7 @@ import org.simpmusic.loginsync.PairedSyncClient
 import org.simpmusic.loginsync.PairedSyncException
 import org.simpmusic.loginsync.PairedTarget
 import org.simpmusic.loginsync.PhoneHello
+import org.simpmusic.loginsync.PlaybackSnapshotWire
 import org.simpmusic.loginsync.SyncPairInvite
 import org.simpmusic.loginsync.keyFromHex
 
@@ -183,6 +186,7 @@ internal class LibrarySyncPhoneRepositoryImpl(
                     val more = engine.applyReply(request, reply, desktop.name) { backupBeforeMerge(database, prefs) }
                     if (!more) break
                 }
+                runCatching { exchangePlayback() }
                 _state.update { it.copy(problem = null, problemDetail = null) }
             } catch (e: PairedSyncException) {
                 Logger.e(TAG, "round failed: ${e.kind}", e)
@@ -284,6 +288,45 @@ internal class LibrarySyncPhoneRepositoryImpl(
         val reply = transport { client.logins(target, at, payload) }
         val ack = loginSyncJson.decodeFromString(LoginSyncAck.serializer(), reply.decodeToString())
         return ack.services.mapNotNull { name -> LoginSyncService.entries.firstOrNull { it.name == name } }
+    }
+
+    /** Exchanges active playback snapshot with the paired desktop for Spotify-Connect-style handoff. */
+    suspend fun exchangePlayback(): PlaybackSnapshot? {
+        val desktop = prefs.current().desktop ?: return null
+        if (!hasLocalNetwork()) return null
+        val target = desktop.toTarget()
+        val at = runCatching { client.locate(target) }.getOrNull()?.takeIf { !it.revoked } ?: return null
+        val local = PlaybackHandoffBus.local.value
+        val wire =
+            PlaybackSnapshotWire(
+                deviceName = local.deviceName.ifBlank { "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}" },
+                videoId = local.videoId,
+                title = local.title,
+                artists = local.artists,
+                artworkUrl = local.artworkUrl,
+                positionMs = local.positionMs,
+                durationMs = local.durationMs,
+                isPlaying = local.isPlaying,
+                updatedAtMs = local.updatedAtMs,
+            )
+        val body = loginSyncJson.encodeToString(PlaybackSnapshotWire.serializer(), wire).encodeToByteArray()
+        val reply = runCatching { client.playback(target, at, body) }.getOrNull() ?: return null
+        if (reply.isEmpty()) return null
+        val remote = runCatching { loginSyncJson.decodeFromString(PlaybackSnapshotWire.serializer(), reply.decodeToString()) }.getOrNull() ?: return null
+        val snapshot =
+            PlaybackSnapshot(
+                deviceName = remote.deviceName.ifBlank { desktop.name },
+                videoId = remote.videoId,
+                title = remote.title,
+                artists = remote.artists,
+                artworkUrl = remote.artworkUrl,
+                positionMs = remote.positionMs,
+                durationMs = remote.durationMs,
+                isPlaying = remote.isPlaying,
+                updatedAtMs = remote.updatedAtMs,
+            ).takeIf { it.hasTrack }
+        PlaybackHandoffBus.updateRemote(snapshot)
+        return snapshot
     }
 
     // ===== Helpers =====

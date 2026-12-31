@@ -84,6 +84,11 @@ class PairedSyncServer(
             phoneId: String,
             payload: ByteArray,
         ): ByteArray
+
+        suspend fun onPlayback(
+            phoneId: String,
+            payload: ByteArray,
+        ): ByteArray = ByteArray(0)
     }
 
     private var http: EmbeddedServer<*, *>? = null
@@ -113,6 +118,7 @@ class PairedSyncServer(
                     post(PairedSyncWire.path(PairedSyncWire.SYNC)) { paired(call, PairedSyncWire.SYNC) }
                     post(PairedSyncWire.path(PairedSyncWire.UNPAIR)) { paired(call, PairedSyncWire.UNPAIR) }
                     post(PairedSyncWire.path(PairedSyncWire.LOGINS)) { paired(call, PairedSyncWire.LOGINS) }
+                    post(PairedSyncWire.path(PairedSyncWire.PLAYBACK)) { paired(call, PairedSyncWire.PLAYBACK) }
                 }
             }
         withContext(Dispatchers.IO) { server.startSuspend(wait = false) }
@@ -198,6 +204,10 @@ class PairedSyncServer(
 
                     PairedSyncWire.LOGINS -> {
                         handler.onLogins(phoneId, plain)
+                    }
+
+                    PairedSyncWire.PLAYBACK -> {
+                        handler.onPlayback(phoneId, plain)
                     }
 
                     else -> {

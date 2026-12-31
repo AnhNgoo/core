@@ -2518,7 +2518,10 @@ class SharedMediaPlayerHandler(
 
     override fun onCrossfadeStateChanged(isCrossfading: Boolean) {
         _controlState.update {
-            it.copy(isCrossfading = isCrossfading)
+            it.copy(
+                isCrossfading = isCrossfading,
+                crossfadeProgress = if (isCrossfading) it.crossfadeProgress else 0f,
+            )
         }
         // teal.fm's short-track rule allows for a fade only when one really ran.
         if (isCrossfading) coroutineScope.launch { scrobbler.onCrossfadeStarted() }
@@ -2529,6 +2532,13 @@ class SharedMediaPlayerHandler(
         if (!isCrossfading) coroutineScope.launch {
             syncRecommended(loadMore = false)
             trimRadioHistoryIfNeeded()
+        }
+    }
+
+    override fun onCrossfadeProgressChanged(progress: Float) {
+        val clamped = progress.coerceIn(0f, 1f)
+        _controlState.update { state ->
+            if (state.crossfadeProgress == clamped) state else state.copy(crossfadeProgress = clamped)
         }
     }
 

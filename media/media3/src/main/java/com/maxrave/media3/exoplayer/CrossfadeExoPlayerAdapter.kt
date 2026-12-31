@@ -2722,11 +2722,8 @@ internal class CrossfadeExoPlayerAdapter(
         crossfadeJob?.cancel()
         crossfadeJob =
             coroutineScope.launch {
+                var lastReportedProgress = -1f
                 try {
-                    // Each step waits for its own mark from the fade's start, not a fixed delay after the previous
-                    // step's work, so the time spent retuning the players never adds up and the fade ends at
-                    // effectiveDurationMs, where the plan lands the incoming drop. Waiting a full step after every
-                    // step (the last one included) ran a 22.4 s fade about 1.4 s long.
                     val fadeStart = TimeSource.Monotonic.markNow()
                     for (step in 0..steps) {
                         if (!isActive) break
@@ -2734,6 +2731,10 @@ internal class CrossfadeExoPlayerAdapter(
                         if (wait > 0) delay(wait)
 
                         val progress = (fadeStart.elapsedNow().inWholeMilliseconds.toFloat() / effectiveDurationMs).coerceIn(0f, 1f)
+                        if (step == steps || kotlin.math.abs(progress - lastReportedProgress) >= 0.02f) {
+                            lastReportedProgress = progress
+                            listeners.forEach { it.onCrossfadeProgressChanged(progress) }
+                        }
 
                         // Equal-power crossfade (cos/sin curves) instead of linear.
                         // Human loudness perception is logarithmic — linear volume fade makes
@@ -2821,6 +2822,25 @@ internal class CrossfadeExoPlayerAdapter(
                     secondaryPlayer = null
                     secondaryPlayerFilter = null
                     setCrossfading(false)
+                    listeners.forEach { it.onCrossfadeProgressChanged(0f) }
+                } catch (e: Exception) {
+                    // Never let an unexpected ExoPlayer/audio error trap isCrossfading = true forever.
+                    Logger.e(TAG, "Crossfade failed mid-transition: ${e.message}", e)
+                    currentPlayerFilter?.enabled = false
+                    secondaryPlayerFilter?.enabled = false
+                    runCatching {
+                        currentPlayer?.playbackParameters =
+                            PlaybackParameters(internalPlaybackSpeed, internalPlaybackPitch)
+                    }
+                    if (secondaryPlayer === nextPlayer) {
+                        runCatching { nextPlayer.release() }
+                        secondaryPlayer = null
+                        secondaryPlayerFilter = null
+                    }
+                    fadeTarget = null
+                    setCrossfading(false)
+                    listeners.forEach { it.onCrossfadeProgressChanged(0f) }
+                    startPositionUpdates()
                 }
             }
     }
@@ -3368,6 +3388,7 @@ internal class CrossfadeExoPlayerAdapter(
 
         // Reset state
         setCrossfading(false)
+        listeners.forEach { it.onCrossfadeProgressChanged(0f) }
         transitionToState(InternalState.PLAYING)
 
         // Ensure MediaSession notification has correct metadata after crossfade completes.

@@ -257,6 +257,12 @@ class PairedSyncClient {
         payload: ByteArray,
     ): ByteArray = pairedCall(target, at, PairedSyncWire.LOGINS, payload)
 
+    suspend fun playback(
+        target: PairedTarget,
+        at: LocatedDesktop,
+        payload: ByteArray,
+    ): ByteArray = pairedCall(target, at, PairedSyncWire.PLAYBACK, payload)
+
     suspend fun unpair(
         target: PairedTarget,
         at: LocatedDesktop,

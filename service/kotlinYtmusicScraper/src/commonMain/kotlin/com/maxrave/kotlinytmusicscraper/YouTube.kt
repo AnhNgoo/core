@@ -219,6 +219,12 @@ class YouTube {
             ytMusic.cookie = value
         }
 
+    var onCookieUpdated: ((String) -> Unit)?
+        get() = ytMusic.onCookieUpdated
+        set(value) {
+            ytMusic.onCookieUpdated = value
+        }
+
     var pageId: String?
         get() = ytMusic.pageId
         set(value) {

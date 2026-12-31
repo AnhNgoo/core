@@ -47,6 +47,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -78,6 +79,19 @@ internal class CommonRepositoryImpl(
         isDevBuild: Boolean,
     ) {
         youTube.cookiePath = cookiePath.toPath()
+        youTube.onCookieUpdated = { updatedCookie ->
+            coroutineScope.launch(Dispatchers.IO) {
+                if (dataStoreManager.loggedIn.first() != DataStoreManager.TRUE) return@launch
+                if (dataStoreManager.cookie.first() == updatedCookie) return@launch
+                val pageId = dataStoreManager.pageId.first().ifEmpty { null }
+                val authUser = dataStoreManager.authUser.first()
+                dataStoreManager.setCookie(updatedCookie, pageId, authUser)
+                localDataSource.getUsedGoogleAccount()?.let { account ->
+                    localDataSource.insertGoogleAccount(account.copy(cache = updatedCookie))
+                }
+                Logger.i("Auth", "YouTube: persisted rotated session cookies")
+            }
+        }
         // Every connection the app opens reads its proxy, Secure DNS and "Downloaded music only"
         // from AppNetwork, so the saved settings go there the moment they change. Never on this scope's
         // own thread: on Desktop that is the player's, which waits for these settings before it opens

@@ -48,6 +48,7 @@ import com.maxrave.kotlinytmusicscraper.models.body.ResolveUrlBody
 import com.maxrave.kotlinytmusicscraper.models.body.SearchBody
 import com.maxrave.kotlinytmusicscraper.models.response.DownloadProgress
 import com.maxrave.kotlinytmusicscraper.models.response.RemoteConfig
+import com.maxrave.kotlinytmusicscraper.utils.mergeSetCookieHeaders
 import com.maxrave.kotlinytmusicscraper.utils.parseCookieString
 import com.maxrave.kotlinytmusicscraper.utils.sha1
 import com.maxrave.ktorext.curl.CurlLogger
@@ -59,6 +60,8 @@ import io.ktor.client.engine.ProxyConfig
 import io.ktor.client.plugins.ClientRequestException
 import io.ktor.client.plugins.HttpRedirect
 import io.ktor.client.plugins.HttpResponseValidator
+import io.ktor.client.plugins.api.createClientPlugin
+import io.ktor.client.statement.request
 import io.ktor.client.plugins.compression.ContentEncoding
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.contentnegotiation.exclude
@@ -175,6 +178,25 @@ class Ytmusic {
             extractor.logIn(value)
         }
 
+    var onCookieUpdated: ((String) -> Unit)? = null
+
+    private fun applyRotatedCookies(
+        host: String,
+        setCookies: List<String>,
+    ) {
+        if (setCookies.isEmpty()) return
+        val trustedHost =
+            host.equals("youtube.com", ignoreCase = true) ||
+                host.endsWith(".youtube.com", ignoreCase = true) ||
+                host.equals("google.com", ignoreCase = true) ||
+                host.endsWith(".google.com", ignoreCase = true)
+        if (!trustedHost) return
+        val current = cookie?.takeIf { it.isNotBlank() } ?: return
+        val updated = mergeSetCookieHeaders(current, setCookies) ?: return
+        cookie = updated
+        onCookieUpdated?.invoke(updated)
+    }
+
     var pageId: String? = null
 
     // Index of the Google account inside the browser session the cookie came from
@@ -224,6 +246,18 @@ class Ytmusic {
                     }
                 }
             }
+            install(
+                createClientPlugin("YouTubeCookieRotation") {
+                    onResponse { response ->
+                        if (response.status.value in 200..299) {
+                            this@Ytmusic.applyRotatedCookies(
+                                response.request.url.host,
+                                response.headers.getAll(HttpHeaders.SetCookie).orEmpty(),
+                            )
+                        }
+                    }
+                },
+            )
             install(HttpRedirect) {
                 checkHttpMethod = false
                 allowHttpsDowngrade = true

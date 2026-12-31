@@ -41,6 +41,73 @@ fun parseCookieString(cookie: String): Map<String, String> =
             parts[0].trim() to parts[1].trim()
         }
 
+private val YOUTUBE_AUTH_COOKIE_NAMES =
+    setOf(
+        "SID",
+        "__Secure-1PSID",
+        "__Secure-3PSID",
+        "HSID",
+        "SSID",
+        "APISID",
+        "SAPISID",
+        "__Secure-1PAPISID",
+        "__Secure-3PAPISID",
+        "__Secure-1PSIDTS",
+        "__Secure-3PSIDTS",
+        "SIDCC",
+        "__Secure-1PSIDCC",
+        "__Secure-3PSIDCC",
+        "LOGIN_INFO",
+        "OSID",
+        "__Secure-OSID",
+        "PREF",
+    )
+
+/**
+ * Merges rotated Google/YouTube `Set-Cookie` headers into an existing `Cookie` header string.
+ * Returns the updated cookie string only if at least one tracked auth/session cookie changed;
+ * ignores empty values and `Max-Age=0`/negative deletions so transient responses cannot wipe login state.
+ */
+fun mergeSetCookieHeaders(
+    currentCookie: String,
+    setCookies: List<String>,
+): String? {
+    if (currentCookie.isBlank() || setCookies.isEmpty()) return null
+    val merged = LinkedHashMap<String, String>()
+    currentCookie
+        .split(';')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && '=' in it }
+        .forEach { pair ->
+            val (name, value) = pair.split('=', limit = 2)
+            val key = name.trim()
+            if (key.isNotEmpty()) merged[key] = value.trim()
+        }
+    var changed = false
+    for (header in setCookies) {
+        val parts = header.split(';').map { it.trim() }
+        val first = parts.firstOrNull() ?: continue
+        if ('=' !in first) continue
+        val (rawName, rawValue) = first.split('=', limit = 2)
+        val name = rawName.trim()
+        val value = rawValue.trim()
+        if (name !in YOUTUBE_AUTH_COOKIE_NAMES || value.isEmpty()) continue
+        val maxAge =
+            parts
+                .drop(1)
+                .firstOrNull { it.startsWith("Max-Age=", ignoreCase = true) }
+                ?.substringAfter('=')
+                ?.trim()
+                ?.toLongOrNull()
+        if (maxAge != null && maxAge <= 0L) continue
+        if (merged[name] != value) {
+            merged[name] = value
+            changed = true
+        }
+    }
+    return if (changed) merged.entries.joinToString("; ") { "${it.key}=${it.value}" } else null
+}
+
 fun String.parseTime(): Int? {
     try {
         val parts =

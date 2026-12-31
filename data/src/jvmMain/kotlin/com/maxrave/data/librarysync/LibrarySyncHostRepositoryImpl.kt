@@ -33,6 +33,7 @@ import com.maxrave.domain.data.model.librarysync.PendingSettings
 import com.maxrave.domain.data.model.librarysync.PlaybackHandoffBus
 import com.maxrave.domain.data.model.librarysync.PlaybackSnapshot
 import com.maxrave.domain.data.model.librarysync.ReceivedLogins
+import com.maxrave.domain.data.model.librarysync.RemotePlaybackCommand
 import com.maxrave.domain.data.model.librarysync.SyncPeer
 import com.maxrave.domain.data.model.loginsync.LoginSyncService
 import com.maxrave.domain.data.model.loginsync.NetAddress
@@ -243,9 +244,26 @@ internal class LibrarySyncHostRepositoryImpl(
                 }.getOrDefault(emptyList())
             }
         val public = categories.any { it.equals("Public", ignoreCase = true) }
+        val syncAllowed =
+            public &&
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val process =
+                            ProcessBuilder(
+                                "powershell",
+                                "-NoProfile",
+                                "-NonInteractive",
+                                "-Command",
+                                "(Get-NetFirewallRule -Name 'AGPlayer-PairedSync-*' -ErrorAction SilentlyContinue | Where-Object { \$_.Enabled -eq 'True' -and \$_.Action -eq 'Allow' } | Measure-Object).Count",
+                            ).redirectErrorStream(true).start()
+                        val out = process.inputStream.bufferedReader().use { it.readText() }.trim()
+                        process.waitFor(10, TimeUnit.SECONDS)
+                        (out.toIntOrNull() ?: 0) >= 2
+                    }.getOrDefault(false)
+                }
         _state.update { state ->
             when {
-                public -> state.copy(problem = LibrarySyncProblem.WINDOWS_PUBLIC_NETWORK, problemDetail = null)
+                public && !syncAllowed -> state.copy(problem = LibrarySyncProblem.WINDOWS_PUBLIC_NETWORK, problemDetail = null)
                 state.problem == LibrarySyncProblem.WINDOWS_PUBLIC_NETWORK -> state.copy(problem = null)
                 else -> state
             }
@@ -380,6 +398,9 @@ internal class LibrarySyncHostRepositoryImpl(
         val phone = prefs.current().phones.firstOrNull { it.phoneId == phoneId }
         runCatching {
             val remote = loginSyncJson.decodeFromString(PlaybackSnapshotWire.serializer(), payload.decodeToString())
+            remote.command?.takeIf { it.isNotBlank() }?.let { action ->
+                PlaybackHandoffBus.dispatchIncoming(RemotePlaybackCommand(action, remote.commandPositionMs))
+            }
             if (remote.videoId.isNotBlank() && remote.title.isNotBlank()) {
                 PlaybackHandoffBus.updateRemote(
                     PlaybackSnapshot(
@@ -399,6 +420,7 @@ internal class LibrarySyncHostRepositoryImpl(
             }
         }
         val local = PlaybackHandoffBus.local.value
+        val cmd = PlaybackHandoffBus.takeOutboundCommand()
         val reply =
             PlaybackSnapshotWire(
                 deviceName = local.deviceName.ifBlank { System.getProperty("os.name").orEmpty() },
@@ -410,6 +432,8 @@ internal class LibrarySyncHostRepositoryImpl(
                 durationMs = local.durationMs,
                 isPlaying = local.isPlaying,
                 updatedAtMs = local.updatedAtMs,
+                command = cmd?.action,
+                commandPositionMs = cmd?.positionMs,
             )
         return loginSyncJson.encodeToString(PlaybackSnapshotWire.serializer(), reply).encodeToByteArray()
     }

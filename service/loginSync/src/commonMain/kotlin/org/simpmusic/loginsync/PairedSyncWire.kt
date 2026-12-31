@@ -85,6 +85,8 @@ data class PlaybackSnapshotWire(
     val durationMs: Long = 0L,
     val isPlaying: Boolean = false,
     val updatedAtMs: Long = 0L,
+    val command: String? = null,
+    val commandPositionMs: Long? = null,
 )
 
 @Serializable

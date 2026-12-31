@@ -289,10 +289,9 @@ class MpvPlayer private constructor(
             // Also covers what VLC's "--quiet" / "--no-video-title-show" did.
             option("terminal", "no")
             if (!audioOnly) {
-                // Keep software-rendered MV locked to audio clock so video cannot lag 5-10s behind.
+                // Keep software-rendered MV locked to audio clock without dropping decoder reference frames.
                 optionalOption("video-sync", "audio")
-                optionalOption("framedrop", "decoder+vo")
-                optionalOption("hr-seek-framedrop", "yes")
+                optionalOption("framedrop", "vo")
             }
             // We resolve stream URLs ourselves via StreamRepository, so mpv must never invoke its
             // ytdl_hook Lua script (seen firing as "Running hook: ytdl_hook/on_load"). Leaving it on
@@ -361,9 +360,8 @@ class MpvPlayer private constructor(
             option("demuxer-max-bytes", (32 * 1024 * 1024).toString())
             // Only for the server of the Rust app; elsewhere a seek back within them asks for nothing. Ten seconds of video
             // stay there. What is played would also take what is left of the 32 MB: a video of a few minutes stayed whole.
-            val ofServer = !MpvVideoFrameSource.publishesFrames
-            option("demuxer-max-back-bytes", ((if (ofServer) 2 else 8) * 1024 * 1024).toString())
-            if (ofServer) option("demuxer-donate-buffer", "no")
+            // 8 MB back-buffer keeps nearby lyrics seekable instantly without HTTP refetch on desktop.
+            option("demuxer-max-back-bytes", (8 * 1024 * 1024).toString())
 
             // VLC ":http-reconnect".
             //
@@ -417,10 +415,9 @@ class MpvPlayer private constructor(
                     option("vid", "no")
                     requiredOption("vo", "null")
                 } else {
-                    // Every decoder thread holds pictures of its own. Left to itself mpv starts one per core, up to
-                    // 16: 65 MB for each of the three handles a queue of videos has open. Four keep up with 1080p, the most asked for.
-                    // So does one, which decodes 470 pictures of that a second on an M4, and takes 26 MB less.
-                    option("vd-lavc-threads", if (ofServer) "1" else "4")
+                    // Four decoder threads keep 1080p VP9/AV1 MVs smooth across Windows x64 and macOS
+                    // (a single thread caused uneven slow/fast catch-up jitter on complex scenes).
+                    option("vd-lavc-threads", "4")
                     requiredOption("vo", "libmpv")
                 }
             if (!voPinned) {
@@ -958,9 +955,9 @@ class MpvPlayer private constructor(
         if (videoSuspended) {
             videoFrames?.hasPicture = false
         } else if (shownVideo != "no") {
-            // Re-sync to the nearest keyframe immediately so reopening the panel never stays black
-            // or drifts behind audio waiting for the next GOP.
-            command("seek", "0", "relative+keyframes")
+            // Re-sync to the exact current audio timestamp so reopening the panel never stays black
+            // and never jumps ahead to a distant keyframe on DASH/EDL streams.
+            command("seek", "0", "relative+exact")
         }
     }
 
@@ -1018,13 +1015,13 @@ class MpvPlayer private constructor(
         if (pausedFlag || videoSuspended || !videoIsRead) return
         val behind = getPropertyDouble("avsync")
         if (behind < 0.5) waitedInVain = false
-        // One that waiting does not help is not short of data: the machine is too slow for it.
-        if (behind <= 1 || now < waitTurnsAt || waitedInVain) return
+        // Ignore brief post-seek decode spikes; only pause briefly if video falls badly behind.
+        if (behind <= 2.5 || now < waitTurnsAt || waitedInVain) return
         // The user's own pause, of which the event is still on its way.
         if (getPropertyString("pause") == "yes") return
         waitedInVain = true
         waitsForVideo = true
-        waitTurnsAt = now + (behind * 3000).toLong().coerceIn(2000, 8000)
+        waitTurnsAt = now + (behind * 1200).toLong().coerceIn(1500, 3000)
         setPropertyString("pause", "yes")
         eventListener?.buffering(this, 0f)
     }
@@ -1534,8 +1531,15 @@ class MpvPlayer private constructor(
         if (eightDInstalled && eightDOrbit != null && eightDFadeOutEffect == null) applyAudioFilters()
         // Until it has read some of the video there, mpv would not find its way back to one that is suspended.
         synchronized(videoLock) { if (hasOwnVideo && !videoSuspended) videoIsRead = false }
-        waitTurnsAt = 0
-        setPropertyDouble("time-pos", timeMs / 1000.0)
+        val wasWaitingForVideo = waitsForVideo
+        waitsForVideo = false
+        waitedInVain = false
+        // Give the decoder a short grace window after a seek so waitForVideo never freezes playback on the lyric line.
+        waitTurnsAt = System.nanoTime() / 1_000_000 + 2000L
+        val targetSec = String.format(java.util.Locale.US, "%.3f", timeMs.coerceAtLeast(0L) / 1000.0)
+        command("seek", targetSec, "absolute+exact")
+        if (wasWaitingForVideo) eventListener?.buffering(this, 100f)
+        if (!pausedFlag) setPropertyString("pause", "no")
     }
 
     /** Current position in milliseconds, or 0. Mirrors `VlcPlayer.time`. */

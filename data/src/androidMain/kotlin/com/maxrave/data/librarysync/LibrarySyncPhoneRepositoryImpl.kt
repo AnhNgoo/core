@@ -34,6 +34,7 @@ import com.maxrave.domain.data.model.librarysync.LibrarySyncState
 import com.maxrave.domain.data.model.librarysync.PendingSettings
 import com.maxrave.domain.data.model.librarysync.PlaybackHandoffBus
 import com.maxrave.domain.data.model.librarysync.PlaybackSnapshot
+import com.maxrave.domain.data.model.librarysync.RemotePlaybackCommand
 import com.maxrave.domain.data.model.librarysync.SyncPeer
 import com.maxrave.domain.data.model.loginsync.DesktopInfo
 import com.maxrave.domain.data.model.loginsync.LoginSyncService
@@ -43,6 +44,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -100,6 +102,9 @@ internal class LibrarySyncPhoneRepositoryImpl(
     @Volatile
     private var pendingHost: String? = null
 
+    @Volatile
+    private var cachedDesktopLocation: LocatedDesktop? = null
+
     init {
         scope.launch {
             prefs.state.collect { saved ->
@@ -111,6 +116,27 @@ internal class LibrarySyncPhoneRepositoryImpl(
                 }
                 _pendingSettings.value =
                     saved.pendingSettings?.let { PendingSettings(saved.pendingSettingsFrom.orEmpty(), it.changedAt, it.values.size, it.values.keys.toList()) }
+                if (saved.desktop == null) cachedDesktopLocation = null
+            }
+        }
+        // Lightweight realtime playback & remote-control heartbeat (Spotify-Connect-style over LAN/Tailscale).
+        scope.launch {
+            while (true) {
+                val paired = prefs.current().desktop != null
+                if (!paired) {
+                    delay(5_000L)
+                    continue
+                }
+                val ok = runCatching { exchangePlayback() }.getOrNull() != null
+                delay(if (ok) 2_500L else 6_000L)
+            }
+        }
+        // Send queued remote-control commands immediately instead of waiting for the next heartbeat.
+        scope.launch {
+            PlaybackHandoffBus.outboundCommand.collect { cmd ->
+                if (cmd != null && prefs.current().desktop != null) {
+                    runCatching { exchangePlayback() }
+                }
             }
         }
     }
@@ -290,13 +316,19 @@ internal class LibrarySyncPhoneRepositoryImpl(
         return ack.services.mapNotNull { name -> LoginSyncService.entries.firstOrNull { it.name == name } }
     }
 
-    /** Exchanges active playback snapshot with the paired desktop for Spotify-Connect-style handoff. */
+    /** Exchanges active playback snapshot and remote commands with the paired desktop. */
     suspend fun exchangePlayback(): PlaybackSnapshot? {
         val desktop = prefs.current().desktop ?: return null
         if (!hasLocalNetwork()) return null
         val target = desktop.toTarget()
-        val at = runCatching { client.locate(target) }.getOrNull()?.takeIf { !it.revoked } ?: return null
+        val at =
+            cachedDesktopLocation?.takeIf { !it.revoked }
+                ?: runCatching { client.locate(target) }.getOrNull()?.takeIf { !it.revoked }?.also {
+                    cachedDesktopLocation = it
+                }
+                ?: return null
         val local = PlaybackHandoffBus.local.value
+        val cmd = PlaybackHandoffBus.takeOutboundCommand()
         val wire =
             PlaybackSnapshotWire(
                 deviceName = local.deviceName.ifBlank { "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}" },
@@ -308,11 +340,22 @@ internal class LibrarySyncPhoneRepositoryImpl(
                 durationMs = local.durationMs,
                 isPlaying = local.isPlaying,
                 updatedAtMs = local.updatedAtMs,
+                command = cmd?.action,
+                commandPositionMs = cmd?.positionMs,
             )
         val body = loginSyncJson.encodeToString(PlaybackSnapshotWire.serializer(), wire).encodeToByteArray()
-        val reply = runCatching { client.playback(target, at, body) }.getOrNull() ?: return null
+        val reply =
+            runCatching { client.playback(target, at, body) }.getOrNull()
+                ?: run {
+                    // Desktop IP may have changed; drop cached location so next tick re-locates.
+                    cachedDesktopLocation = null
+                    return null
+                }
         if (reply.isEmpty()) return null
         val remote = runCatching { loginSyncJson.decodeFromString(PlaybackSnapshotWire.serializer(), reply.decodeToString()) }.getOrNull() ?: return null
+        remote.command?.takeIf { it.isNotBlank() }?.let { action ->
+            PlaybackHandoffBus.dispatchIncoming(RemotePlaybackCommand(action, remote.commandPositionMs))
+        }
         val snapshot =
             PlaybackSnapshot(
                 deviceName = remote.deviceName.ifBlank { desktop.name },

@@ -1558,9 +1558,35 @@ class MpvPlayerAdapter(
         }
 
         coroutineScope.launch {
+            var initialized = false
             dataStoreManager.watchVideoInsteadOfPlayingAudio.collect { enabled ->
-                watchVideoEnabled = (enabled == DataStoreManager.TRUE)
+                val wasEnabled = watchVideoEnabled
+                val nowEnabled = (enabled == DataStoreManager.TRUE)
+                watchVideoEnabled = nowEnabled
                 Logger.d(TAG, "Watch video enabled: $watchVideoEnabled")
+                if (!initialized) {
+                    initialized = true
+                    return@collect
+                }
+                if (wasEnabled != nowEnabled) {
+                    val staleIds =
+                        precachedPlayers.entries
+                            .filter { (_, cached) ->
+                                (cached.player.videoFrames != null) != (nowEnabled && cached.mediaItem.isVideo())
+                            }.map { it.key }
+                    staleIds.forEach { id ->
+                        precachedPlayers.remove(id)?.let { cleanupPlayerInternal(it.player) }
+                    }
+                    val item = currentMediaItem
+                    val wantsVideo = nowEnabled && item?.isVideo() == true
+                    if (item != null && currentPlayer != null && currentPlayerIsVideo != wantsVideo) {
+                        val pos = cachedPosition.coerceAtLeast(0L)
+                        val shouldPlay = (internalState == InternalState.PLAYING) || internalPlayWhenReady
+                        Logger.d(TAG, "Reloading ${item.mediaId} at ${pos}ms for video mode=$wantsVideo")
+                        internalPlayWhenReady = shouldPlay
+                        loadAndPlayTrackInternal(localCurrentMediaItemIndex, pos, shouldPlay)
+                    }
+                }
             }
         }
 

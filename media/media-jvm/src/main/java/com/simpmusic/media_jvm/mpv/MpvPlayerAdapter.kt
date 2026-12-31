@@ -2552,6 +2552,7 @@ class MpvPlayerAdapter(
                                 null
                             } else {
                                 createMediaPlayerInternal(nextSource)?.also { newPlayer ->
+                                    evenVolume.apply(newPlayer, nextVideoId)
                                     newPlayer.load(nextSource, startPaused = true, startMs = incomingStartMs)
                                 }
                             }
@@ -3569,6 +3570,7 @@ class MpvPlayerAdapter(
                                     Logger.w(TAG, "Precaching skipped for ${mediaItem.mediaId}: could not create mpv player")
                                 } else {
                                     player.applyPlaybackLevels(aheadId = mediaItem.mediaId, source = source)
+                                    evenVolume.apply(player, mediaItem.mediaId)
                                     player.load(source, startPaused = true)
                                     precachedPlayers[mediaItem.mediaId] =
                                         PrecachedPlayer(player, mediaItem, source)

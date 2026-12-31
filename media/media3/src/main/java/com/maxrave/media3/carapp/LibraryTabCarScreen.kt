@@ -400,7 +400,7 @@ internal class LibraryTabCarScreen(
                     .build(),
             )
             // FAB constraint: custom actions must declare a background color
-            .setBackgroundColor(CarColor.PRIMARY)
+            .setBackgroundColor(AgCarColors.Accent)
             .setOnClickListener {
                 screenManager.push(SearchCarScreen(carContext, browserProvider))
             }.build()

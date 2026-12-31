@@ -866,6 +866,16 @@ internal class PlaylistRepositoryImpl(
     override fun getMixedForYou(): Flow<Resource<List<PlaylistsResult>>> =
         // Typed here: through .flowOn the declared return type does not reach the builder's inference.
         flow<Resource<List<PlaylistsResult>>> {
+            // Session readiness gate (concept from Nhạc Nhẽo 929d42a): ensure stored cookie/authUser/pageId
+            // reach the YouTube client before Mix fires on a cold start, avoiding spurious 401 responses.
+            if (dataStoreManager.loggedIn.first() == DataStoreManager.TRUE && youTube.cookie.isNullOrBlank()) {
+                val savedCookie = dataStoreManager.cookie.first()
+                if (savedCookie.isNotBlank()) {
+                    youTube.cookie = savedCookie
+                    youTube.authUser = dataStoreManager.authUser.first()
+                    youTube.pageId = dataStoreManager.pageId.first().ifEmpty { null }
+                }
+            }
             youTube
                 .getMixedForYou()
                 .onSuccess { data ->

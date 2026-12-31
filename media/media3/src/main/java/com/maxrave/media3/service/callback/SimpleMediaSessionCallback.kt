@@ -122,11 +122,13 @@ internal class SimpleMediaSessionCallback(
         parentId: String,
         params: MediaLibraryService.LibraryParams?,
     ): ListenableFuture<LibraryResult<Void>> {
-        if (parentId != CarQueue.ROOT) return super.onSubscribe(session, browser, parentId, params)
+        if (parentId != CarQueue.ROOT && parentId != CarQueue.SUGGESTED) {
+            return super.onSubscribe(session, browser, parentId, params)
+        }
         queueSubscriptions.remove(browser)?.cancel()
         queueSubscriptions[browser] = scope.launch(Dispatchers.Main) {
             mediaPlayerHandler.queueData.collect {
-                session.notifyChildrenChanged(browser, CarQueue.ROOT, carQueueTracks().size, params)
+                session.notifyChildrenChanged(browser, parentId, carQueueTracks().size, params)
             }
         }
         return Futures.immediateFuture(LibraryResult.ofVoid())
@@ -137,7 +139,9 @@ internal class SimpleMediaSessionCallback(
         browser: MediaSession.ControllerInfo,
         parentId: String,
     ): ListenableFuture<LibraryResult<Void>> {
-        if (parentId != CarQueue.ROOT) return super.onUnsubscribe(session, browser, parentId)
+        if (parentId != CarQueue.ROOT && parentId != CarQueue.SUGGESTED) {
+            return super.onUnsubscribe(session, browser, parentId)
+        }
         queueSubscriptions.remove(browser)?.cancel()
         return Futures.immediateFuture(LibraryResult.ofVoid())
     }
@@ -357,12 +361,22 @@ internal class SimpleMediaSessionCallback(
         session: MediaLibrarySession,
         browser: MediaSession.ControllerInfo,
         params: MediaLibraryService.LibraryParams?,
-    ): ListenableFuture<LibraryResult<MediaItem>> =
-        Futures.immediateFuture(
+    ): ListenableFuture<LibraryResult<MediaItem>> {
+        val extras = params?.extras
+        val wantsSuggested =
+            params?.isSuggested == true ||
+                extras?.getBoolean("android.service.media.extra.SUGGESTED") == true
+        val rootId =
+            if (wantsSuggested && carQueueTracks().isNotEmpty()) {
+                CarQueue.SUGGESTED
+            } else {
+                ROOT
+            }
+        return Futures.immediateFuture(
             LibraryResult.ofItem(
                 MediaItem
                     .Builder()
-                    .setMediaId(ROOT)
+                    .setMediaId(rootId)
                     .setMediaMetadata(
                         MediaMetadata
                             .Builder()
@@ -374,6 +388,7 @@ internal class SimpleMediaSessionCallback(
                 params,
             ),
         )
+    }
 
     /**
      * Android Auto calls this on every keystroke, and every call that reached YouTube went into the
@@ -547,16 +562,23 @@ internal class SimpleMediaSessionCallback(
                         )
                     }
 
-                    CarQueue.ROOT -> {
-                        // Classic hosts cannot read the dual-player adapter's one-item timeline.
-                        // Include previously played, current, and upcoming tracks with stable row IDs.
+                    CarQueue.ROOT, CarQueue.SUGGESTED -> {
+                        // Classic hosts & Coolwalk's "For you" dot 2 cannot read the dual-player adapter's
+                        // one-item timeline. Expose previously played, current, and upcoming tracks with
+                        // stable row IDs; for SUGGESTED, anchor on the current row with recent history first.
                         val tracks = carQueueTracks()
                         val queue = mediaPlayerHandler.queueData.value?.data
                         val playingRowId = queue?.playingRowId
                         val currentPos =
                             playingRowId?.let { id -> tracks.indexOfFirst { it.rowId == id } }
                                 ?: -1
-                        CarQueue.page(tracks.size, page, pageSize).map { index ->
+                        val indices =
+                            if (parentId == CarQueue.SUGGESTED && tracks.isNotEmpty()) {
+                                CarQueue.windowWithHistory(tracks.size, currentPos, pageSize.coerceAtLeast(1), page, historyLead = 2)
+                            } else {
+                                CarQueue.page(tracks.size, page, pageSize)
+                            }
+                        indices.map { index ->
                             val track = tracks[index]
                             val item = track.toMediaItemWithoutPath()
                             val subtitle = item.mediaMetadata.subtitle?.toString().orEmpty()

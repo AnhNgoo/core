@@ -3,6 +3,7 @@ package com.maxrave.media3.carapp
 /** Shared bounds and stable row selection for templated and legacy car hosts. */
 internal object CarQueue {
     const val ROOT = "queue"
+    const val SUGGESTED = "suggested_queue"
 
     /**
      * Window covering previously played tracks before [currentIndex] as well as upcoming tracks.

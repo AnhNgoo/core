@@ -2555,6 +2555,9 @@ internal class CrossfadeExoPlayerAdapter(
                     nextPlayer.setMediaItem(nextMediaItem.toMedia3MediaItem(), incomingStartMs)
                     nextPlayer.prepare()
                 }
+                secondaryPlayer = nextPlayer
+                secondaryPlayerFilter = nextFilter
+
                 if (!wasPrecached) {
                     // Wait briefly for a non-precached incoming track to buffer so the user hears
                     // a real two-track blend instead of fading out into silence.
@@ -2567,9 +2570,6 @@ internal class CrossfadeExoPlayerAdapter(
                         delay(50)
                     }
                 }
-
-                secondaryPlayer = nextPlayer
-                secondaryPlayerFilter = nextFilter
 
                 val currentVideoId = currentMediaItem?.mediaId.orEmpty()
                 if (isAutoMode) {

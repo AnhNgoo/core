@@ -37,7 +37,9 @@ object QueueRules {
     fun isFiniteQueueSource(
         playlistId: String?,
         firstMediaId: String? = null,
+        playlistType: PlaylistType? = null,
     ): Boolean {
+        if (playlistType == PlaylistType.LOCAL_PLAYLIST) return true
         if (firstMediaId != null && com.maxrave.domain.data.player.isDeviceAudioId(firstMediaId)) return true
         val id = playlistId?.trim().orEmpty()
         return id.startsWith("LOCAL", ignoreCase = true) ||

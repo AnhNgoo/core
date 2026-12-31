@@ -78,6 +78,21 @@ class ToneGraphsTest {
     }
 
     @Test
+    fun bassMonoFiltersOnlyTheStereoDifferenceBeforeBalance() {
+        val graph = outputMixGraph(OutputMix(mono = false, balance = -0.5f, bassMono = true))
+        assertTrue(graph.contains("2*PI*120/s"))
+        assertTrue(graph.contains("(val(0)-val(nb_in_channels-1))/2"))
+        assertTrue(graph.contains("(val(nb_in_channels-1)-val(0))/2"))
+        assertTrue(graph.contains("*1.0|"))
+        assertTrue(graph.endsWith("*0.5':c=stereo"))
+        assertFalse(graph.contains("NaN"))
+        assertEquals(
+            outputMixGraph(OutputMix(mono = true, balance = 0f)),
+            outputMixGraph(OutputMix(mono = true, balance = 0f, bassMono = true)),
+        )
+    }
+
+    @Test
     fun brokenSettingsNeverBecomeNumbersFfmpegRefuses() {
         val graphs =
             listOf(

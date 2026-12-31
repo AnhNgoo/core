@@ -21,7 +21,7 @@ private val REJECTED_MV_TERMS =
  * Selects the best matching official music video for a song [title]/[artists]/[durationSeconds],
  * rejecting lyric videos, audio-only uploads, karaoke, covers, and mismatched durations (> 5s).
  */
-internal fun pickMatchingMusicVideo(
+fun pickMatchingMusicVideo(
     title: String,
     artists: List<String>,
     durationSeconds: Int,
@@ -29,14 +29,16 @@ internal fun pickMatchingMusicVideo(
 ): Track? =
     candidates
         .filter { candidate ->
+            if (!candidate.isAvailable) return@filter false
             val lower = candidate.title.lowercase()
             if (REJECTED_MV_TERMS.any { it in lower }) return@filter false
             val candidateSeconds = candidate.durationSeconds ?: 0
             durationSeconds <= 0 || candidateSeconds <= 0 || abs(candidateSeconds - durationSeconds) <= MV_DURATION_TOLERANCE_SECONDS
-        }.map { candidate ->
+        }.mapNotNull { candidate ->
             val score = trackMatchScore(title, artists, candidate.title, candidate.artists.orEmpty().map { it.name })
+            if (score <= 0f) return@mapNotNull null
             val officialBoost = if ("official" in candidate.title.lowercase() && "video" in candidate.title.lowercase()) 0.5f else 0f
             candidate to (score + officialBoost)
-        }.filter { (_, score) -> score > 0f }
+        }
         .maxByOrNull { (_, score) -> score }
         ?.first

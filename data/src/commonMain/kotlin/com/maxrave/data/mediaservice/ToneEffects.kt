@@ -26,6 +26,7 @@ import com.maxrave.domain.data.player.OutputMix
 import com.maxrave.domain.manager.DataStoreManager
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 
 /**
  * The effects beside delay and reverb, as their settings stand; all three players add those two
@@ -40,8 +41,8 @@ internal fun DataStoreManager.toneEffects(): Flow<AudioEffects> =
         combine(distortionEnabled, distortionAmount) { on, amount -> amount.takeIf { on && it >= Distortion.MIN_AMOUNT } },
         combine(crossfeedEnabled, crossfeedLevel) { on, level -> level.takeIf { on } },
         combine(nightModeEnabled, nightModeLevel) { on, level -> level.takeIf { on } },
-        combine(outputMixEnabled, outputMono, outputBalance) { on, mono, balance ->
-            OutputMix(mono = mono, balance = balance).takeIf { on && !it.isNeutral }
+        combine(outputMixEnabled, outputMono, outputBalance, getString("output_bass_mono").map { it == DataStoreManager.TRUE }) { on, mono, balance, bassMono ->
+            OutputMix(mono = mono, balance = balance, bassMono = bassMono).takeIf { on && !it.isNeutral }
         },
     ) { modulation, distortion, crossfeed, night, output ->
         AudioEffects.NONE.copy(

@@ -31,6 +31,12 @@ class MusicVideoMatchTest {
     }
 
     @Test
+    fun `official label cannot rescue a different recording`() {
+        val unrelated = track("v3", "Different (Official Video)", 230, "Other artist")
+        assertNull(pickMatchingMusicVideo("Example song", listOf("Example artist"), 230, listOf(unrelated)))
+    }
+
+    @Test
     fun `canonicalizes Liked Music playlist aliases`() {
         assertEquals("LM", canonicalizeLikedPlaylistId("VLLM"))
         assertEquals("LM", canonicalizeLikedPlaylistId("VLLM1"))

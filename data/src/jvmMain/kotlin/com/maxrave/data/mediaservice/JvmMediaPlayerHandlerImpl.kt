@@ -71,6 +71,7 @@ import com.maxrave.domain.mediaservice.handler.MediaPlayerHandler
 import com.maxrave.domain.mediaservice.handler.NowPlayingTrackState
 import com.maxrave.domain.mediaservice.handler.PlayerEvent
 import com.maxrave.domain.mediaservice.handler.PlaylistType
+import com.maxrave.domain.mediaservice.handler.QueueRules
 import com.maxrave.domain.mediaservice.handler.QueueData
 import com.maxrave.domain.mediaservice.handler.RadioQueueTrim
 import com.maxrave.domain.mediaservice.handler.RepeatState
@@ -1669,6 +1670,7 @@ class JvmMediaPlayerHandlerImpl(
         currentCoroutineContext().ensureActive()
         if (!data.isRadio && player.repeatMode == PlayerConstants.REPEAT_MODE_ALL) return false
         val lastTrack = queueData.value.data.listTracks.lastOrNull { it.queueSource != QUEUED } ?: return false
+        if (QueueRules.isFiniteQueueSource(data.playlistId, lastTrack.videoId, data.playlistType)) return false
         val radioId = "RDAMVM${lastTrack.videoId}"
         if (afterFailedPage && radioId == data.playlistId) return false
         _queueData.update {

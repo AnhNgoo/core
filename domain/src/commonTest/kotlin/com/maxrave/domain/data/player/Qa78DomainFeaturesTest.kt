@@ -41,6 +41,7 @@ class Qa78DomainFeaturesTest {
 
     @Test
     fun `finite queue policy covers device, local, downloaded, and podcast queues`() {
+        assertTrue(QueueRules.isFiniteQueueSource("42", playlistType = com.maxrave.domain.mediaservice.handler.PlaylistType.LOCAL_PLAYLIST))
         assertTrue(QueueRules.isFiniteQueueSource("DEVICE_AUDIO"))
         assertTrue(QueueRules.isFiniteQueueSource("LOCAL_PLAYLIST"))
         assertTrue(QueueRules.isFiniteQueueSource("DOWNLOADED"))

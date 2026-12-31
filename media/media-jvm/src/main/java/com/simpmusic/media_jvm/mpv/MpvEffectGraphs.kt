@@ -246,7 +246,14 @@ internal fun nightGraph(level: NightLevel): String =
  * properly first; `nb_in_channels-1` is then the right channel, or the only one.
  */
 internal fun outputMixGraph(mix: OutputMix): String {
-    val left = if (mix.mono) "(val(0)+val(nb_in_channels-1))/2" else "val(0)"
-    val right = if (mix.mono) left else "val(nb_in_channels-1)"
+    fun channel(own: String, other: String): String {
+        if (mix.mono) return "(val(0)+val(nb_in_channels-1))/2"
+        if (!mix.bassMono) return "val($own)"
+        // Each aeval expression keeps its own low-passed side channel, matching StereoEffectKernel.
+        val alpha = "(2*PI*120/s)/(1+2*PI*120/s)"
+        return "st(0,ld(0)+$alpha*((val($own)-val($other))/2-ld(0)));(val($own)-ld(0))"
+    }
+    val left = channel("0", "nb_in_channels-1")
+    val right = channel("nb_in_channels-1", "0")
     return "aformat=channel_layouts=mono|stereo,aeval=exprs='$left*${mix.leftGain}|$right*${mix.rightGain}':c=stereo"
 }

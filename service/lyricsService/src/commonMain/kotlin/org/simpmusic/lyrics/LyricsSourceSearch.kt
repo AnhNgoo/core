@@ -37,6 +37,7 @@ import org.simpmusic.lyrics.parser.parseLrclibLyrics
 import org.simpmusic.lyrics.parser.parseNetEaseLines
 import org.simpmusic.lyrics.parser.parseNetEaseWords
 import org.simpmusic.lyrics.parser.parseTtmlLyrics
+import org.simpmusic.lyrics.parser.parseYouLyPlusLyrics
 import org.simpmusic.lyrics.parser.toLyrics
 import org.simpmusic.lyrics.parser.withoutCredits
 import kotlin.coroutines.cancellation.CancellationException
@@ -168,6 +169,23 @@ internal class LyricsSourceSearch(
                 lyrics = lyrics,
             )
         }
+    }
+
+    /** YouLyPlus / LyricsPlus v2 word- and line-synced lyrics provider (baotrq/core 9ad0431). */
+    suspend fun youLyPlus(search: LyricsSearch): List<FoundLyrics> {
+        val answer =
+            service
+                .searchYouLyPlus(search.title, search.artist, search.durationSeconds)
+                .textOrNull() ?: return emptyList()
+        val parsed = parseYouLyPlusLyrics(answer, id = "youlyplus") ?: return emptyList()
+        return listOf(
+            FoundLyrics(
+                title = search.title,
+                artist = search.artist,
+                durationSeconds = search.durationSeconds,
+                lyrics = parsed,
+            ),
+        )
     }
 
     /** LRCLIB's answer already holds the lyrics of every record, so nothing more is asked for. */

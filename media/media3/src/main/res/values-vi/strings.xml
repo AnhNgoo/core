@@ -38,4 +38,5 @@
     <string name="quick_add_not_set">Chọn danh sách phát để thêm nhanh trong Cài đặt Android Auto của AG Player</string>
     <string name="quick_add_failed">Không thể thêm bài hát này</string>
     <string name="nothing_playing">Không có bài hát nào đang phát</string>
+    <string name="car_recently_played">Vừa phát</string>
 </resources>

@@ -207,6 +207,8 @@ class SimpMusicLyricsClient {
 
     suspend fun findNetEaseLyrics(search: LyricsSearch): Result<List<FoundLyrics>> = runCatching { sourceSearch.netEase(search) }
 
+    suspend fun findYouLyPlusLyrics(search: LyricsSearch): Result<List<FoundLyrics>> = runCatching { sourceSearch.youLyPlus(search) }
+
     /** Every close LRCLIB record, for the user to choose from; [searchLrclibLyrics] picks one by itself. */
     suspend fun findLrclibLyrics(search: LyricsSearch): Result<List<FoundLyrics>> = runCatching { sourceSearch.lrclib(search) }
 

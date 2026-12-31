@@ -500,6 +500,13 @@ internal class SimpleMediaSessionCallback(
                                 MediaMetadata.MEDIA_TYPE_FOLDER_MIXED,
                             ),
                             browsableMediaItem(
+                                RECENT,
+                                context.getString(R.string.car_recently_played),
+                                null,
+                                drawableUri(R.drawable.baseline_album_24),
+                                MediaMetadata.MEDIA_TYPE_PLAYLIST,
+                            ),
+                            browsableMediaItem(
                                 SONG,
                                 context.getString(R.string.songs),
                                 null,
@@ -568,6 +575,15 @@ internal class SimpleMediaSessionCallback(
                                         ).build(),
                                 ).build()
                         }
+                    }
+
+                    RECENT -> {
+                        songRepository
+                            .getAllSongs(50)
+                            .last()
+                            .sortedByDescending { it.inLibrary }
+                            .take(50)
+                            .map { it.toMediaItem(parentId) }
                     }
 
                     SONG -> {
@@ -853,6 +869,11 @@ internal class SimpleMediaSessionCallback(
                 val index = CarQueue.resolveRow(tracks.map { it.rowId }, mediaId) ?: return false
                 mediaPlayerHandler.playFromQueue(tracks[index], index)
                 true
+            }
+
+            RECENT -> {
+                val songId = path.getOrNull(1) ?: return false
+                playList(songRepository.getAllSongs(50).first().sortedByDescending { it.inLibrary }, songId, null, context.getString(R.string.car_recently_played))
             }
 
             SONG -> {
@@ -1228,6 +1249,7 @@ internal class SimpleMediaSessionCallback(
 
     companion object {
         const val ROOT = "root"
+        const val RECENT = "recent"
         const val SONG = "song"
         const val HOME = "home"
         const val ONLINE_PLAYLIST = "online_playlist"

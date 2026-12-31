@@ -735,6 +735,7 @@ enum class LibraryChipType {
     LOCAL_PLAYLIST,
     FAVORITE_PLAYLIST,
     DOWNLOADED_PLAYLIST,
+    DEVICE_AUDIO,
     FAVORITE_PODCAST,
     ;
 
@@ -746,6 +747,7 @@ enum class LibraryChipType {
             LOCAL_PLAYLIST -> "local_playlist"
             FAVORITE_PLAYLIST -> "favorite_playlist"
             DOWNLOADED_PLAYLIST -> "downloaded_playlist"
+            DEVICE_AUDIO -> "device_audio"
             FAVORITE_PODCAST -> "favorite_podcast"
             CHART -> "chart"
             WRAPPED -> "wrapped"
@@ -760,6 +762,7 @@ enum class LibraryChipType {
                 "local_playlist" -> LOCAL_PLAYLIST
                 "favorite_playlist" -> FAVORITE_PLAYLIST
                 "downloaded_playlist" -> DOWNLOADED_PLAYLIST
+                "device_audio" -> DEVICE_AUDIO
                 "favorite_podcast" -> FAVORITE_PODCAST
                 "chart" -> CHART
                 "wrapped" -> WRAPPED

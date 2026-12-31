@@ -262,6 +262,19 @@ class SimpMusicLyrics {
         }
     }
 
+    suspend fun searchYouLyPlus(
+        q_track: String,
+        q_artist: String,
+        durationSeconds: Int?,
+    ) = httpClient.get("https://lyricsplus.prjktla.workers.dev/v2/lyrics/get") {
+        buildDefaultHeaders()
+        parameter("title", q_track)
+        parameter("artist", q_artist)
+        durationSeconds?.takeIf { it > 0 }?.let {
+            parameter("duration", it)
+        }
+    }
+
     suspend fun searchLrcRed(query: String) =
         httpClient.get("https://lrc.red/api/v1") {
             buildDefaultHeaders()

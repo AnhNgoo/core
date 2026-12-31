@@ -34,6 +34,8 @@ import com.maxrave.domain.data.player.EightDOrbit
 import com.maxrave.domain.data.player.GenericMediaItem
 import com.maxrave.domain.data.player.GenericPlaybackParameters
 import com.maxrave.domain.data.player.LiveStreamRegistry
+import com.maxrave.domain.data.player.deviceAudioUri
+import com.maxrave.domain.data.player.isDeviceAudioId
 import com.maxrave.domain.mediaservice.automix.TrackStructure
 import com.maxrave.domain.mediaservice.automix.TransitionPlan
 import com.maxrave.domain.mediaservice.automix.TransitionPlanner
@@ -3744,6 +3746,12 @@ class MpvPlayerAdapter(
             mediaItem.isVideo() &&
                 dataStoreManager.watchVideoInsteadOfPlayingAudio.first() == DataStoreManager.TRUE
         val videoId = mediaItem.mediaId
+
+        // On-device audio files bypass YouTube extraction completely (Muzix 24c4247).
+        if (isDeviceAudioId(videoId)) {
+            val path = deviceAudioUri(videoId)
+            return PlayableSource(isVideo = false, url = path)
+        }
 
         // Check downloads first
         val downloadFiles =

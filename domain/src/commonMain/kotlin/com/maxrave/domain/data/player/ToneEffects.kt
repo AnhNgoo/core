@@ -135,17 +135,19 @@ data class FlangerSettings(
  *
  * @param mono both ears hear the average of the two channels.
  * @param balance -1 only left .. 1 only right. Only ever turns the other side down.
+ * @param bassMono folds low frequencies (< 120 Hz) to mono for tighter car/subwoofer imaging (Muzix 2d27afd).
  */
 data class OutputMix(
     val mono: Boolean,
     val balance: Float,
+    val bassMono: Boolean = false,
 ) {
     private val side: Double get() = if (balance.isNaN()) 0.0 else balance.coerceIn(-1f, 1f).toDouble()
     val leftGain: Double get() = minOf(1.0, 1.0 - side)
     val rightGain: Double get() = minOf(1.0, 1.0 + side)
 
-    /** True when this changes nothing: stereo, and centred. */
-    val isNeutral: Boolean get() = !mono && side == 0.0
+    /** True when this changes nothing: stereo, full-range, and centred. */
+    val isNeutral: Boolean get() = !mono && !bassMono && side == 0.0
 }
 
 /** Overdrive: `tanh(drive * x) * level`, levelled so that a sample at 0.35 of full scale keeps its size. */

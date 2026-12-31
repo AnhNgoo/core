@@ -38,6 +38,7 @@ import com.maxrave.domain.data.model.lyrics.LyricsSourceAnswer
 import com.maxrave.domain.data.model.metadata.Lyrics
 import com.maxrave.domain.data.model.metadata.SimpMusicLyrics
 import com.maxrave.domain.data.model.metadata.lyricsContentId
+import com.maxrave.domain.data.player.CanvasStillCache
 import com.maxrave.domain.extension.now
 import com.maxrave.domain.manager.DataStoreManager
 import com.maxrave.domain.repository.LyricsCanvasRepository
@@ -93,6 +94,7 @@ internal class LyricsCanvasRepositoryImpl(
     private val simpMusicLyrics: SimpMusicLyricsClient,
     private val aiClient: AiClient,
 ) : LyricsCanvasRepository {
+    private val canvasStillCache = CanvasStillCache(maxEntries = 32)
     /**
      * Video ids whose animated artwork is being searched right now, so the same track is never sent
      * to AM twice at once. Not a cancellation: the first attempt is the one that fills the cache.
@@ -293,6 +295,8 @@ internal class LyricsCanvasRepositoryImpl(
             // requests grows with plays rather than with tracks, against an API that is not ours.
             val cached = song.canvasUrl?.takeIf { it.contains(".m3u8") }
             if (cached != null) {
+                song.canvasThumbUrl?.let { canvasStillCache.put(videoId, it) }
+                val thumbUrl = song.canvasThumbUrl ?: canvasStillCache.get(videoId)
                 // Logged because a cache hit returns without touching the network: without this
                 // line a stale url looks identical to a fresh mismatch in the log.
                 Logger.d(AM_ARTWORK_TAG, "cache hit for $videoId (${song.title}) --> $cached")
@@ -301,7 +305,7 @@ internal class LyricsCanvasRepositoryImpl(
                         CanvasResult(
                             isVideo = true,
                             canvasUrl = cached,
-                            canvasThumbUrl = song.canvasThumbUrl,
+                            canvasThumbUrl = thumbUrl,
                         ),
                     ),
                 )
@@ -623,6 +627,7 @@ internal class LyricsCanvasRepositoryImpl(
             LyricsSource.LRC_RED -> simpMusicLyrics.findLrcRedLyrics(search)
             LyricsSource.KUGOU -> simpMusicLyrics.findKuGouLyrics(search)
             LyricsSource.NETEASE -> simpMusicLyrics.findNetEaseLyrics(search)
+            LyricsSource.YOULYPLUS -> simpMusicLyrics.findYouLyPlusLyrics(search)
             LyricsSource.LRCLIB -> simpMusicLyrics.findLrclibLyrics(search)
             else -> throw IllegalArgumentException("$source is not searched by name")
         }
@@ -685,7 +690,7 @@ internal class LyricsCanvasRepositoryImpl(
                             ),
                         )
 
-                    LyricsSource.LRCLIB, LyricsSource.LRC_RED, LyricsSource.KUGOU, LyricsSource.NETEASE ->
+                    LyricsSource.LRCLIB, LyricsSource.LRC_RED, LyricsSource.KUGOU, LyricsSource.NETEASE, LyricsSource.YOULYPLUS ->
                         searchByName(source, LyricsSearch(title, artist, duration, exact = false))
                             .getOrThrow()
                             .map { LyricsCandidate(source, it.title, it.artist, it.durationSeconds, it.lyrics.toLyrics()) }

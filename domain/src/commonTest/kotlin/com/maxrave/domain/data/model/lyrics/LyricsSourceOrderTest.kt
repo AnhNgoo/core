@@ -26,6 +26,7 @@ import com.maxrave.domain.data.model.lyrics.LyricsSource.LRC_RED
 import com.maxrave.domain.data.model.lyrics.LyricsSource.NETEASE
 import com.maxrave.domain.data.model.lyrics.LyricsSource.SIMPMUSIC
 import com.maxrave.domain.data.model.lyrics.LyricsSource.SPOTIFY
+import com.maxrave.domain.data.model.lyrics.LyricsSource.YOULYPLUS
 import com.maxrave.domain.data.model.lyrics.LyricsSource.YOUTUBE
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -39,7 +40,7 @@ class LyricsSourceOrderTest {
     @Test
     fun theOldMainProviderStaysOnTop() {
         val default = LyricsSourceOrder.read(null, "simpmusic", spotifyOn = false)
-        assertEquals(listOf(SIMPMUSIC, SPOTIFY, LRCLIB, BETTER_LYRICS, LRC_RED, KUGOU, NETEASE, YOUTUBE), default.map { it.source })
+        assertEquals(listOf(SIMPMUSIC, SPOTIFY, LRCLIB, BETTER_LYRICS, LRC_RED, KUGOU, NETEASE, YOULYPLUS, YOUTUBE), default.map { it.source })
         assertFalse(default.enabled(YOUTUBE))
         assertFalse(default.enabled(SPOTIFY))
 
@@ -52,7 +53,7 @@ class LyricsSourceOrderTest {
     @Test
     fun aSavedListComesBackAsItWas() {
         val saved =
-            listOf(KUGOU, LRCLIB, YOUTUBE, SIMPMUSIC, BETTER_LYRICS, SPOTIFY, LRC_RED, NETEASE)
+            listOf(KUGOU, LRCLIB, YOUTUBE, SIMPMUSIC, BETTER_LYRICS, SPOTIFY, LRC_RED, NETEASE, YOULYPLUS)
                 .map { LyricsSourceSetting(it, enabled = it != LRCLIB) }
         assertEquals(saved, LyricsSourceOrder.read(LyricsSourceOrder.write(saved), "lrclib", spotifyOn = true))
         assertEquals("youtube", LyricsSourceOrder.mainProvider(saved))

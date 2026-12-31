@@ -87,12 +87,13 @@ internal class ImportRepositoryImpl(
     override fun import(
         json: String,
         invalidFileMessage: String,
+        markLiked: Boolean,
     ): Flow<ImportProgress> =
         flow {
             emit(ImportProgress.Preparing)
 
             if (isLinkFile(json)) {
-                importLinkFile(json, invalidFileMessage)
+                importLinkFile(json, invalidFileMessage, markLiked)
                 return@flow
             }
 
@@ -114,7 +115,7 @@ internal class ImportRepositoryImpl(
             }
 
             write(
-                songs = data.songs.map { it.toSongEntity() },
+                songs = data.songs.map { it.toSongEntity(markLiked) },
                 playlists = data.playlists,
                 notFound = 0,
                 invalidFileMessage = invalidFileMessage,
@@ -142,6 +143,7 @@ internal class ImportRepositoryImpl(
     private suspend fun FlowCollector<ImportProgress>.importLinkFile(
         json: String,
         invalidFileMessage: String,
+        markLiked: Boolean = false,
     ) {
         val data =
             runCatching { jsonFormat.decodeFromString<LinkImportData>(json) }
@@ -206,7 +208,14 @@ internal class ImportRepositoryImpl(
         }
 
         write(
-            songs = matches.values.distinctBy { it.videoId }.map { it.toSongEntity() },
+            songs =
+                matches.values
+                    .distinctBy { it.videoId }
+                    .map { track ->
+                        track.toSongEntity().let { entity ->
+                            if (markLiked) entity.copy(liked = true, likeStatus = "LIKE") else entity
+                        }
+                    },
             // A playlist none of whose tracks were found would only be an empty shell.
             playlists =
                 data.playlists.mapNotNull { playlist ->
@@ -290,7 +299,7 @@ internal class ImportRepositoryImpl(
  * than trusted: a real `MUSIC_VIDEO_TYPE_*` is kept, anything else becomes the empty "unknown"
  * the column already uses, and the playback path fills it in from the API on first play.
  */
-private fun ImportSong.toSongEntity(): SongEntity =
+private fun ImportSong.toSongEntity(markLiked: Boolean = false): SongEntity =
     SongEntity(
         videoId = videoId,
         albumId = albumId,
@@ -301,13 +310,13 @@ private fun ImportSong.toSongEntity(): SongEntity =
         durationSeconds = durationSeconds,
         isAvailable = true,
         isExplicit = isExplicit,
-        likeStatus = "",
+        likeStatus = if (markLiked) "LIKE" else "",
         thumbnails = thumbnails,
         title = title,
         videoType = MusicVideoType.normalize(videoType) ?: "",
         category = null,
         resultType = null,
-        liked = false,
+        liked = markLiked,
         totalPlayTime = 0,
         downloadState = 0,
     )

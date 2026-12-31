@@ -35,6 +35,7 @@
     <string name="quick_add_not_set">Pick a Quick-add playlist in SimpMusic, Settings, Android Auto</string>
     <string name="quick_add_failed">Couldn\'t add this song</string>
     <string name="nothing_playing">Nothing is playing</string>
+    <string name="car_recently_played">Recently played</string>
     <plurals name="n_song">
         <item quantity="one">%d song</item>
         <item quantity="other">%d songs</item>

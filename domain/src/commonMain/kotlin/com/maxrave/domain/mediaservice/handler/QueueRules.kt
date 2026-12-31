@@ -30,6 +30,21 @@ import kotlin.random.Random
 
 /** Queue edits count from [QueueState.current] in play order, not from a playlist index. */
 object QueueRules {
+    /**
+     * Finite queues (on-device audio, local playlists, downloads, podcasts) must not automatically
+     * inject online radio recommendations when they finish (Muzix 1381778).
+     */
+    fun isFiniteQueueSource(
+        playlistId: String?,
+        firstMediaId: String? = null,
+    ): Boolean {
+        if (firstMediaId != null && com.maxrave.domain.data.player.isDeviceAudioId(firstMediaId)) return true
+        val id = playlistId?.trim().orEmpty()
+        return id.startsWith("LOCAL", ignoreCase = true) ||
+            id.startsWith("DOWNLOADED", ignoreCase = true) ||
+            id.startsWith("DEVICE", ignoreCase = true) ||
+            id.startsWith("PODCAST", ignoreCase = true)
+    }
     fun add(
         rows: List<GenericMediaItem>,
         current: Int,

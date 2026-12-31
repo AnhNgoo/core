@@ -55,6 +55,9 @@ enum class EffectStage {
 class StereoEffectKernel(
     private val stage: EffectStage,
 ) {
+    private companion object {
+        const val BASS_MONO_CUTOFF_HZ = 120.0
+    }
     private var sampleRate = 0
     private var channelCount = 0
     private var applied: AudioEffects? = null
@@ -69,6 +72,9 @@ class StereoEffectKernel(
     private var crossfeedOn = false
     private var nightOn = false
     private var mono = false
+    private var bassMono = false
+    private var bassLowMid = 0.0
+    private var bassAlpha = 0.0
     private var leftGain = 1.0
     private var rightGain = 1.0
 
@@ -101,6 +107,7 @@ class StereoEffectKernel(
         modulation.flush()
         crossfeed.flush()
         night.flush()
+        bassLowMid = 0.0
     }
 
     fun sync(effects: AudioEffects) {
@@ -140,6 +147,13 @@ class StereoEffectKernel(
             EffectStage.OUTPUT -> {
                 val mix = effects.output?.takeUnless { it.isNeutral }
                 mono = mix?.mono == true
+                bassMono = mix?.bassMono == true && !mono && channelCount == 2 && sampleRate > 0
+                if (bassMono) {
+                    val wc = 2.0 * kotlin.math.PI * BASS_MONO_CUTOFF_HZ / sampleRate
+                    bassAlpha = wc / (1.0 + wc)
+                } else {
+                    bassLowMid = 0.0
+                }
                 leftGain = mix?.leftGain ?: 1.0
                 rightGain = mix?.rightGain ?: 1.0
                 isBypassed = mix == null
@@ -183,6 +197,15 @@ class StereoEffectKernel(
                 if (mono) {
                     l = (l + r) / 2
                     r = l
+                } else if (bassMono) {
+                    // One-pole LPF on the side channel removes stereo separation below 120 Hz
+                    // while leaving mids/highs wide stereo.
+                    val mid = 0.5 * (l + r)
+                    val side = 0.5 * (l - r)
+                    bassLowMid += bassAlpha * (side - bassLowMid)
+                    val highSide = side - bassLowMid
+                    l = mid + highSide
+                    r = mid - highSide
                 }
                 l *= leftGain
                 r *= rightGain

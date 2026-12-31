@@ -32,6 +32,7 @@ enum class LyricsSource(
     LRC_RED("lrc_red", true),
     KUGOU("kugou", true),
     NETEASE("netease", true),
+    YOULYPLUS("youlyplus", true),
     YOUTUBE("youtube", false),
 }
 

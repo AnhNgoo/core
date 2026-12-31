@@ -903,7 +903,9 @@ internal class PlaylistRepositoryImpl(
                                 ?.takeIf { it.isNotBlank() }
                         val seenContinuations = mutableSetOf<String>()
                         continuation?.let(seenContinuations::add)
-                        while (continuation != null) {
+                        var pages = 0
+                        while (continuation != null && pages < MAX_CONTINUATION_PAGES) {
+                            pages++
                             youTube
                                 .nextYouTubePlaylists(continuation)
                                 .onSuccess { nextData ->
@@ -989,4 +991,16 @@ internal class PlaylistRepositoryImpl(
                     emit(Resource.Error<List<ChartItem>>(exception.message ?: "Unknown error"))
                 }
         }.flowOn(Dispatchers.IO)
+
+    private companion object {
+        /** Upper bound preventing infinite pagination loops on YouTube Music responses (Muzix b2a09e4). */
+        const val MAX_CONTINUATION_PAGES = 100
+    }
 }
+
+/** Canonicalizes YouTube Liked Music aliases (`VLLM` / `LM`) to a stable playlist ID (Muzix 6607ab0). */
+internal fun canonicalizeLikedPlaylistId(id: String): String =
+    when (id.trim()) {
+        "VLLM", "VLLM1", "LM" -> "LM"
+        else -> id
+    }

@@ -41,6 +41,7 @@ interface ImportRepository {
     fun import(
         json: String,
         invalidFileMessage: String,
+        markLiked: Boolean = false,
     ): Flow<ImportProgress>
 }
 

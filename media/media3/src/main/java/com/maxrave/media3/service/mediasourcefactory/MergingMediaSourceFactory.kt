@@ -34,6 +34,8 @@ import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import com.maxrave.common.MERGING_DATA_TYPE
 import com.maxrave.domain.data.player.LiveStreamRegistry
+import com.maxrave.domain.data.player.deviceAudioUri
+import com.maxrave.domain.data.player.isDeviceAudioId
 import com.maxrave.domain.manager.DataStoreManager
 import com.maxrave.logger.Logger
 import com.maxrave.media3.extension.isFullyCached
@@ -64,7 +66,16 @@ internal class MergingMediaSourceFactory(
 
     override fun getSupportedTypes(): IntArray = defaultMediaSourceFactory.supportedTypes
 
+    private val localMediaSourceFactory: MediaSource.Factory by lazy { DefaultMediaSourceFactory(context) }
+
     override fun createMediaSource(mediaItem: MediaItem): MediaSource {
+        if (isDeviceAudioId(mediaItem.mediaId)) {
+            val localUri = deviceAudioUri(mediaItem.mediaId)
+            Logger.d("Merging Media Source", "On-device audio: $localUri")
+            return localMediaSourceFactory.createMediaSource(
+                mediaItem.buildUpon().setUri(localUri).build(),
+            )
+        }
         if (LiveStreamRegistry.isLive(mediaItem.mediaId)) {
             // One HLS playlist carrying audio and video together: no merge, and none of the
             // progressive resolver's caching or chunking.

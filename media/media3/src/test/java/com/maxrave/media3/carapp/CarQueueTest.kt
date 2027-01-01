@@ -64,4 +64,15 @@ class CarQueueTest {
         assertEquals(true, CarQueue.shouldResetPage(emptyList(), before))
         assertEquals(false, CarQueue.shouldResetPage(emptyList(), emptyList()))
     }
+
+    @Test
+    fun `voice query strips compound vietnamese and english command prefixes`() {
+        val clean = com.maxrave.media3.service.callback.SimpleMediaSessionCallback.Companion::cleanVoiceQuery
+        assertEquals("Có Sao Cũng Đành", clean("tìm kiếm và bật bài Có Sao Cũng Đành"))
+        assertEquals("Có Sao Cũng Đành", clean("Tìm và phát bài hát Có Sao Cũng Đành"))
+        assertEquals("Có Sao Cũng Đành", clean("Bật bài Có Sao Cũng Đành"))
+        assertEquals("Có Sao Cũng Đành", clean("tìm kiếm và mở bài Có Sao Cũng Đành"))
+        assertEquals("Hotel California", clean("search and play song Hotel California"))
+        assertEquals("Có Sao Cũng Đành", clean("Có Sao Cũng Đành"))
+    }
 }

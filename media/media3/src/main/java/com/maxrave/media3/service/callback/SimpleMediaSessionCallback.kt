@@ -140,8 +140,7 @@ internal class SimpleMediaSessionCallback(
         queueSubscriptions.remove(key)?.cancel()
         queueSubscriptions[key] = scope.launch(Dispatchers.Main) {
             mediaPlayerHandler.queueData.collect {
-                val size = carQueueTracks().size
-                val count = if (parentId == CarQueue.SUGGESTED && size == 0) 1 else size
+                val count = carQueueTracks().size
                 session.notifyChildrenChanged(browser, parentId, count, params)
             }
         }
@@ -383,8 +382,28 @@ internal class SimpleMediaSessionCallback(
             params?.isSuggested == true ||
                 extras?.getBoolean("android.service.media.extra.SUGGESTED") == true
         // Always hand back SUGGESTED when Coolwalk asks for it so Dot 2 stays subscribed and
-        // flips straight to the active queue (with history) as soon as playback begins.
+        // serves the exact active queue (with played history and upcoming tracks).
         val rootId = if (wantsSuggested) CarQueue.SUGGESTED else ROOT
+        val rootExtras =
+            Bundle().apply {
+                if (extras != null) putAll(extras)
+                // Required by Android Auto / Google Assistant at the library root; without this,
+                // voice queries like "play <song> on AG Player" are rejected before reaching onSearch.
+                putBoolean(MEDIA_SEARCH_SUPPORTED, true)
+            }
+        val rootParams =
+            MediaLibraryService.LibraryParams
+                .Builder()
+                .setOffline(params?.isOffline == true)
+                .setRecent(params?.isRecent == true)
+                .setSuggested(wantsSuggested)
+                .setExtras(rootExtras)
+                .build()
+        Logger.i(
+            TAG,
+            "onGetLibraryRoot: pkg=${browser.packageName}, isSuggested=$wantsSuggested, " +
+                "isRecent=${params?.isRecent}, extras=${extras?.keySet()} -> rootId=$rootId",
+        )
         return Futures.immediateFuture(
             LibraryResult.ofItem(
                 MediaItem
@@ -398,7 +417,7 @@ internal class SimpleMediaSessionCallback(
                             .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
                             .build(),
                     ).build(),
-                params,
+                rootParams,
             ),
         )
     }
@@ -576,32 +595,23 @@ internal class SimpleMediaSessionCallback(
                     }
 
                     CarQueue.ROOT, CarQueue.SUGGESTED -> {
-                        // Classic hosts & Coolwalk's "For you" dot 2 cannot read the dual-player adapter's
-                        // one-item timeline. Expose previously played, current, and upcoming tracks with
-                        // stable row IDs; for SUGGESTED, anchor on the current row with recent history first.
+                        // Classic hosts & Coolwalk's Dot 2 card cannot read the dual-player adapter's
+                        // one-item timeline. Expose the exact active queue (previously played, current,
+                        // and upcoming tracks) with stable row IDs — never fall back to RECENT here so
+                        // Dot 2 always mirrors the queue shown on the main car screen.
                         val tracks = carQueueTracks()
-                        if (parentId == CarQueue.SUGGESTED && tracks.isEmpty()) {
-                            // Before a queue starts playing, keep Dot 2 useful with recently played songs;
-                            // onSubscribe notifies this root immediately once playback loads a queue.
-                            val limit = pageSize.coerceIn(1, 50)
-                            songRepository
-                                .getAllSongs(limit)
-                                .last()
-                                .sortedByDescending { it.inLibrary }
-                                .take(limit)
-                                .mapIndexed { idx, song -> attachCarArtworkData(song.toMediaItem(RECENT), idx) }
-                        } else {
-                            val queue = mediaPlayerHandler.queueData.value?.data
-                            val playingRowId = queue?.playingRowId
-                            val currentPos =
-                                playingRowId?.let { id -> tracks.indexOfFirst { it.rowId == id } }
-                                    ?: -1
-                            val indices =
-                                if (parentId == CarQueue.SUGGESTED && tracks.isNotEmpty()) {
-                                    CarQueue.windowWithHistory(tracks.size, currentPos, pageSize.coerceAtLeast(1), page, historyLead = 2)
-                                } else {
-                                    CarQueue.page(tracks.size, page, pageSize)
-                                }
+                        val queue = mediaPlayerHandler.queueData.value?.data
+                        val playingRowId = queue?.playingRowId
+                        val currentPos =
+                            playingRowId?.let { id -> tracks.indexOfFirst { it.rowId == id } }
+                                ?: -1
+                        val indices =
+                            if (parentId == CarQueue.SUGGESTED && tracks.isNotEmpty()) {
+                                CarQueue.windowWithHistory(tracks.size, currentPos, pageSize.coerceAtLeast(1), page, historyLead = 2)
+                            } else {
+                                CarQueue.page(tracks.size, page, pageSize)
+                            }
+                        val items =
                             indices.mapIndexed { pos, index ->
                                 val track = tracks[index]
                                 val item = track.toMediaItemWithoutPath()
@@ -638,7 +648,12 @@ internal class SimpleMediaSessionCallback(
                                         ).build()
                                 attachCarArtworkData(updated, pos)
                             }
-                        }
+                        Logger.i(
+                            TAG,
+                            "onGetChildren: pkg=${browser.packageName}, parentId=$parentId, " +
+                                "tracks=${tracks.size}, returned=${items.size}, page=$page, pageSize=$pageSize",
+                        )
+                        items
                     }
 
                     PINNED -> {
@@ -1402,6 +1417,22 @@ internal class SimpleMediaSessionCallback(
 
         private val VOICE_FILLER_PREFIXES =
             listOf(
+                "tìm kiếm và bật bài hát ",
+                "tìm kiếm và bật bài ",
+                "tìm kiếm và mở bài hát ",
+                "tìm kiếm và mở bài ",
+                "tìm kiếm và phát bài hát ",
+                "tìm kiếm và phát bài ",
+                "tìm và bật bài hát ",
+                "tìm và bật bài ",
+                "tìm và mở bài hát ",
+                "tìm và mở bài ",
+                "tìm và phát bài hát ",
+                "tìm và phát bài ",
+                "mở và phát bài hát ",
+                "mở và phát bài ",
+                "search and play song ",
+                "search and play ",
                 "phát bài hát ",
                 "phát bài ",
                 "mở bài hát ",

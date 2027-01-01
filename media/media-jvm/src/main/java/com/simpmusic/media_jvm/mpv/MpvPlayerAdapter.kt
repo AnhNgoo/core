@@ -2069,7 +2069,7 @@ class MpvPlayerAdapter(
                     // Extract URL on IO thread (network), mpv native calls stay on service thread
                     val cachedPrecache =
                         precachedPlayers.remove(videoId)?.takeUnless { cached ->
-                            (cached.player.lacksVideo || cached.player.hasExpired)
+                            (cached.player.hasFailed || cached.player.lacksVideo || cached.player.hasExpired)
                                 .also { if (it) cleanupPlayerInternal(cached.player) }
                         }
                     var resolvedSource: PlayableSource? = null
@@ -2430,10 +2430,28 @@ class MpvPlayerAdapter(
      * instead of fading in under the outgoing song — so the transition takes the normal
      * (non-crossfade) path.
      */
-    private fun isNextTrackVideo(): Boolean = watchVideoEnabled && playlist.getOrNull(getNextMediaItemIndex())?.isVideo() == true
+    // When no window is currently displaying video (`videoShown == false`), treat tracks as audio-only
+    // for crossfade even if "watch video" is enabled (mirrors Android Auto behavior).
+    private val suppressVideoGuardWhenHidden: Boolean
+        get() = videoShown.value == false
+
+    private fun isNextTrackVideo(): Boolean =
+        !suppressVideoGuardWhenHidden && watchVideoEnabled && playlist.getOrNull(getNextMediaItemIndex())?.isVideo() == true
 
     /** Same skip rule for the CURRENT track: a video should play out to its last frame instead of fading out under the incoming song. */
-    private fun isCurrentTrackVideo(): Boolean = watchVideoEnabled && currentMediaItem?.isVideo() == true
+    private fun isCurrentTrackVideo(): Boolean =
+        !suppressVideoGuardWhenHidden && watchVideoEnabled && currentMediaItem?.isVideo() == true
+
+    @Volatile
+    private var lastCrossfadeSkipLog: String? = null
+
+    private fun logCrossfadeSkipOnce(reason: String) {
+        val nextId = playlist.getOrNull(getNextMediaItemIndex())?.mediaId.orEmpty()
+        val key = "${currentMediaItem?.mediaId}->$nextId:$reason"
+        if (lastCrossfadeSkipLog == key) return
+        lastCrossfadeSkipLog = key
+        Logger.d(TAG, "Crossfade skipped ($key)")
+    }
 
     /**
      * A live broadcast never reaches an end to fade out of. mpv reports its duration as the length of
@@ -2583,7 +2601,11 @@ class MpvPlayerAdapter(
                     val incomingStartMs = plan?.incomingStartMs ?: 0L
 
                     // Extract URL on IO thread (network), mpv native calls stay on service thread
-                    val cachedPrecache = precachedPlayers.remove(nextVideoId)
+                    val cachedPrecache =
+                        precachedPlayers.remove(nextVideoId)?.takeUnless { cached ->
+                            (cached.player.hasFailed || cached.player.lacksVideo || cached.player.hasExpired)
+                                .also { if (it) cleanupPlayerInternal(cached.player) }
+                        }
                     val nextPlayer: MpvPlayer? =
                         if (cachedPrecache?.player != null) {
                             Logger.d(TAG, "Using precached player for crossfade")
@@ -2602,8 +2624,6 @@ class MpvPlayerAdapter(
                                 }
                             }
                         }
-                    // A precached handle sits paused at 0; its cache already holds the intro.
-                    if (cachedPrecache?.player != null && incomingStartMs > 0) nextPlayer?.seekTo(incomingStartMs)
 
                     if (nextPlayer != null) {
                         // Setup secondary player with its OWN listener.
@@ -2626,6 +2646,16 @@ class MpvPlayerAdapter(
                                 }
                             },
                         )
+                        // Wait while a still-loading incoming track opens so we never fade out into silence.
+                        val outgoing = currentPlayer
+                        while (!nextPlayer.isLoaded && !nextPlayer.hasFailed && fadeTarget?.rowId == rowId &&
+                            outgoing != null && outgoing.length - outgoing.time > 1000L
+                        ) {
+                            delay(20)
+                        }
+                        if (fadeTarget?.rowId != rowId) return@launch
+                        // A precached handle sits paused at 0; its cache already holds the intro.
+                        if (cachedPrecache != null && incomingStartMs > 0) nextPlayer.seekTo(incomingStartMs)
                         nextPlayer.setMute(true)
                         nextPlayer.applyPlaybackLevels()
                         nextPlayer.setFadeVolume(0)
@@ -3510,48 +3540,46 @@ class MpvPlayerAdapter(
                                 !crossfadeHeldBySleepTimer &&
                                 internalRepeatMode != PlayerConstants.REPEAT_MODE_ONE &&
                                 !isCrossfading &&
-                                internalPlayWhenReady &&
-                                !isCurrentTrackVideo() &&
-                                !isNextTrackVideo() &&
-                                !isCurrentTrackLive() &&
-                                !isNextTrackLive() &&
-                                !isCurrentTrackTooShortForCrossfade() &&
-                                !isWithinAlbum()
+                                internalPlayWhenReady
                             ) {
-                                val player = currentPlayer
-                                if (player != null) {
-                                    val dur = player.length
-                                    val pos = player.time
-                                    if (dur > 0 && pos > 0) {
-                                        val timeRemaining = dur - pos
-                                        val nextVideoId = playlist.getOrNull(getNextMediaItemIndex())?.mediaId
-                                        val isPrecached = nextVideoId != null && precachedPlayers.containsKey(nextVideoId)
-                                        val preparationBufferMs = if (isPrecached) 0L else 3000L
-                                        val isAutoMode = crossfadeDurationMs == DataStoreManager.CROSSFADE_DURATION_AUTO
-                                        val currentVideoId = playlist.getOrNull(localCurrentMediaItemIndex)?.mediaId ?: ""
-                                        if (isAutoMode) measureTrackStructures(currentVideoId, nextVideoId ?: "")
-                                        val plan = if (isAutoMode) transitionPlan(currentVideoId, nextVideoId ?: "") else null
-                                        val resolvedDurationMs =
-                                            if (isAutoMode) {
-                                                resolveAutoCrossfadeDurationMs(currentVideoId, nextVideoId ?: "")
-                                            } else {
-                                                crossfadeDurationMs
-                                            }
-                                        val triggerThreshold = resolvedDurationMs.toLong() + preparationBufferMs
-                                        // A placed fade starts when the outgoing track reaches its window,
-                                        // with no preparation lead: the incoming track must not start early,
-                                        // or its drop misses the phrase end. Past the window (a seek) it falls
-                                        // back to the end of the track.
-                                        val reached =
-                                            if (plan != null && pos < plan.outgoingEndMs) {
-                                                pos >= plan.outgoingStartMs
-                                            } else {
-                                                timeRemaining in 1..triggerThreshold
-                                            }
-                                        if (reached) {
-                                            if (hasNextMediaItem()) {
-                                                val nextIndex = getNextMediaItemIndex()
-                                                triggerCrossfadeTransition(nextIndex)
+                                when {
+                                    isCurrentTrackVideo() -> logCrossfadeSkipOnce("current-video")
+                                    isNextTrackVideo() -> logCrossfadeSkipOnce("next-video")
+                                    isCurrentTrackLive() -> logCrossfadeSkipOnce("current-live")
+                                    isNextTrackLive() -> logCrossfadeSkipOnce("next-live")
+                                    isCurrentTrackTooShortForCrossfade() -> logCrossfadeSkipOnce("too-short")
+                                    isWithinAlbum() -> logCrossfadeSkipOnce("within-album")
+                                    else -> {
+                                        val player = currentPlayer
+                                        if (player != null) {
+                                            val dur = player.length
+                                            val pos = player.time
+                                            if (dur > 0 && pos > 0) {
+                                                val timeRemaining = dur - pos
+                                                val nextVideoId = playlist.getOrNull(getNextMediaItemIndex())?.mediaId
+                                                val isPrecached = nextVideoId != null && precachedPlayers[nextVideoId]?.player?.hasFailed == false
+                                                val preparationBufferMs = if (isPrecached) 0L else 3000L
+                                                val isAutoMode = crossfadeDurationMs == DataStoreManager.CROSSFADE_DURATION_AUTO
+                                                val currentVideoId = playlist.getOrNull(localCurrentMediaItemIndex)?.mediaId ?: ""
+                                                if (isAutoMode) measureTrackStructures(currentVideoId, nextVideoId ?: "")
+                                                val plan = if (isAutoMode) transitionPlan(currentVideoId, nextVideoId ?: "") else null
+                                                val resolvedDurationMs =
+                                                    if (isAutoMode) {
+                                                        resolveAutoCrossfadeDurationMs(currentVideoId, nextVideoId ?: "")
+                                                    } else {
+                                                        crossfadeDurationMs
+                                                    }
+                                                val triggerThreshold = resolvedDurationMs.toLong() + preparationBufferMs
+                                                val reached =
+                                                    if (plan != null && pos < plan.outgoingEndMs) {
+                                                        pos >= plan.outgoingStartMs
+                                                    } else {
+                                                        timeRemaining in 1..triggerThreshold
+                                                    }
+                                                if (reached && hasNextMediaItem()) {
+                                                    val nextIndex = getNextMediaItemIndex()
+                                                    triggerCrossfadeTransition(nextIndex)
+                                                }
                                             }
                                         }
                                     }

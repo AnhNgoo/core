@@ -225,6 +225,8 @@ class YouTube {
             ytMusic.onCookieUpdated = value
         }
 
+    suspend fun rotateCookies(): Boolean = ytMusic.rotateGoogleCookies()
+
     var pageId: String?
         get() = ytMusic.pageId
         set(value) {

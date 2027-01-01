@@ -76,10 +76,10 @@ internal class QueueCarScreen(
         screenScope.launch {
             handler.queueData.collect {
                 val trackIds = it?.data?.listTracks.orEmpty().map { track -> track.videoId }
-                if (trackIds != lastTrackIds) {
-                    lastTrackIds = trackIds
+                if (CarQueue.shouldResetPage(lastTrackIds, trackIds)) {
                     page = 0
                 }
+                lastTrackIds = trackIds
                 // Images are keyed by video ID; bound the cache to the live queue.
                 artwork.keys.retainAll(trackIds.toSet())
                 invalidate()
@@ -122,8 +122,22 @@ internal class QueueCarScreen(
                         artwork[track.videoId]?.let { setImage(it) }
                         val artists = track.artists?.joinToString(", ") { it.name }.orEmpty()
                         when {
-                            isPlaying -> addText(carContext.nowPlayingText(artists))
-                            isPlayed -> addText(carContext.getString(R.string.car_previously_played, artists))
+                            isPlaying ->
+                                addText(
+                                    if (artists.isNotBlank()) {
+                                        carContext.nowPlayingText(artists)
+                                    } else {
+                                        carContext.getString(R.string.car_now_playing_plain)
+                                    },
+                                )
+                            isPlayed ->
+                                addText(
+                                    if (artists.isNotBlank()) {
+                                        carContext.getString(R.string.car_previously_played, artists)
+                                    } else {
+                                        carContext.getString(R.string.car_previously_played_plain)
+                                    },
+                                )
                             artists.isNotBlank() -> addText(artists)
                         }
                     }.setOnClickListener {

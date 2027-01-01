@@ -53,4 +53,15 @@ class CarQueueTest {
         // Empty queue stays empty.
         assertEquals(IntRange.EMPTY, CarQueue.windowWithHistory(0, -1, 6))
     }
+
+    @Test
+    fun `appending radio tracks does not reset queue page`() {
+        val before = listOf("a", "b", "c", "d")
+        val appended = listOf("a", "b", "c", "d", "e", "f")
+        assertEquals(false, CarQueue.shouldResetPage(before, appended))
+        assertEquals(true, CarQueue.shouldResetPage(before, listOf("x", "b", "c", "d")))
+        assertEquals(true, CarQueue.shouldResetPage(before, listOf("a", "b")))
+        assertEquals(true, CarQueue.shouldResetPage(emptyList(), before))
+        assertEquals(false, CarQueue.shouldResetPage(emptyList(), emptyList()))
+    }
 }

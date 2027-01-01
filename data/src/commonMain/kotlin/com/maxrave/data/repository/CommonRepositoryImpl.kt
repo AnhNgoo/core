@@ -43,6 +43,7 @@ import com.maxrave.spotify.Spotify
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -79,6 +80,10 @@ internal class CommonRepositoryImpl(
         isDevBuild: Boolean,
     ) {
         youTube.cookiePath = cookiePath.toPath()
+        coroutineScope.launch(Dispatchers.IO) {
+            // Stop leaving stale sign-in cookies on disk in ytdlp-cookie.txt.
+            runCatching { fileSystem().delete(cookiePath.toPath()) }
+        }
         youTube.onCookieUpdated = { updatedCookie ->
             coroutineScope.launch(Dispatchers.IO) {
                 if (dataStoreManager.loggedIn.first() != DataStoreManager.TRUE) return@launch
@@ -172,10 +177,25 @@ internal class CommonRepositoryImpl(
                             youTube.cookie = null
                         }
                         Logger.d("YouTube", "New cookie")
-                        localDataSource.getUsedGoogleAccount()?.netscapeCookie?.let {
-                            writeTextToFile(it, cookiePath)
-                            Logger.w("YouTube", "Wrote cookie to file")
+                    }
+                }
+            val cookieRotateJob =
+                launch(Dispatchers.IO) {
+                    val rotateIntervalMs = 30L * 60L * 1000L
+                    var nextDueMs = 0L
+                    delay(5_000L)
+                    while (true) {
+                        val nowMs = kotlin.time.Clock.System.now().toEpochMilliseconds()
+                        if (nowMs >= nextDueMs || nextDueMs - nowMs > rotateIntervalMs) {
+                            val loggedIn = runCatching { dataStoreManager.loggedIn.first() == DataStoreManager.TRUE }.getOrDefault(false)
+                            val hasCookie = runCatching { dataStoreManager.cookie.first().isNotBlank() }.getOrDefault(false)
+                            if (loggedIn && hasCookie) {
+                                val rotated = runCatching { youTube.rotateCookies() }.getOrDefault(false)
+                                if (rotated) Logger.i("Auth", "YouTube: rotated session cookies via RotateCookies")
+                            }
+                            nextDueMs = nowMs + rotateIntervalMs
                         }
+                        delay(60_000L)
                     }
                 }
             val pageIdJob =
@@ -183,10 +203,6 @@ internal class CommonRepositoryImpl(
                     dataStoreManager.pageId.distinctUntilChanged().collectLatest { pageId ->
                         youTube.pageId = pageId.ifEmpty { null }
                         Logger.d("YouTube", "New pageId")
-                        localDataSource.getUsedGoogleAccount()?.netscapeCookie?.let {
-                            writeTextToFile(it, cookiePath)
-                            Logger.w("YouTube", "Wrote cookie to file")
-                        }
                     }
                 }
             val authUserJob =

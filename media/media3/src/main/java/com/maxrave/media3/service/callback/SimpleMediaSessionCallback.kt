@@ -21,11 +21,19 @@ package com.maxrave.media3.service.callback
 
 import android.content.ContentResolver
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
+import android.util.LruCache
 import androidx.annotation.DrawableRes
 import androidx.core.net.toUri
+import coil3.imageLoader
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import coil3.request.allowHardware
+import coil3.toBitmap
+import java.io.ByteArrayOutputStream
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -96,6 +104,7 @@ import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.flow.lastOrNull
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 private const val TAG = "AndroidAuto"
@@ -114,7 +123,9 @@ internal class SimpleMediaSessionCallback(
     private val dataStoreManager: DataStoreManager,
     private val carRepository: CarRepository,
 ) : MediaLibrarySession.Callback {
-    private val queueSubscriptions = mutableMapOf<MediaSession.ControllerInfo, Job>()
+    // Keyed by (controller, parentId) so subscribing to both CarQueue.ROOT and CarQueue.SUGGESTED
+    // does not cancel the other subscription.
+    private val queueSubscriptions = ConcurrentHashMap<Pair<MediaSession.ControllerInfo, String>, Job>()
 
     override fun onSubscribe(
         session: MediaLibrarySession,
@@ -125,10 +136,13 @@ internal class SimpleMediaSessionCallback(
         if (parentId != CarQueue.ROOT && parentId != CarQueue.SUGGESTED) {
             return super.onSubscribe(session, browser, parentId, params)
         }
-        queueSubscriptions.remove(browser)?.cancel()
-        queueSubscriptions[browser] = scope.launch(Dispatchers.Main) {
+        val key = browser to parentId
+        queueSubscriptions.remove(key)?.cancel()
+        queueSubscriptions[key] = scope.launch(Dispatchers.Main) {
             mediaPlayerHandler.queueData.collect {
-                session.notifyChildrenChanged(browser, parentId, carQueueTracks().size, params)
+                val size = carQueueTracks().size
+                val count = if (parentId == CarQueue.SUGGESTED && size == 0) 1 else size
+                session.notifyChildrenChanged(browser, parentId, count, params)
             }
         }
         return Futures.immediateFuture(LibraryResult.ofVoid())
@@ -142,12 +156,14 @@ internal class SimpleMediaSessionCallback(
         if (parentId != CarQueue.ROOT && parentId != CarQueue.SUGGESTED) {
             return super.onUnsubscribe(session, browser, parentId)
         }
-        queueSubscriptions.remove(browser)?.cancel()
+        queueSubscriptions.remove(browser to parentId)?.cancel()
         return Futures.immediateFuture(LibraryResult.ofVoid())
     }
 
     override fun onDisconnected(session: MediaSession, controller: MediaSession.ControllerInfo) {
-        queueSubscriptions.remove(controller)?.cancel()
+        queueSubscriptions.keys
+            .filter { it.first == controller }
+            .forEach { queueSubscriptions.remove(it)?.cancel() }
         super.onDisconnected(session, controller)
     }
 
@@ -366,12 +382,9 @@ internal class SimpleMediaSessionCallback(
         val wantsSuggested =
             params?.isSuggested == true ||
                 extras?.getBoolean("android.service.media.extra.SUGGESTED") == true
-        val rootId =
-            if (wantsSuggested && carQueueTracks().isNotEmpty()) {
-                CarQueue.SUGGESTED
-            } else {
-                ROOT
-            }
+        // Always hand back SUGGESTED when Coolwalk asks for it so Dot 2 stays subscribed and
+        // flips straight to the active queue (with history) as soon as playback begins.
+        val rootId = if (wantsSuggested) CarQueue.SUGGESTED else ROOT
         return Futures.immediateFuture(
             LibraryResult.ofItem(
                 MediaItem
@@ -381,7 +394,7 @@ internal class SimpleMediaSessionCallback(
                         MediaMetadata
                             .Builder()
                             .setIsPlayable(false)
-                            .setIsBrowsable(false)
+                            .setIsBrowsable(true)
                             .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
                             .build(),
                     ).build(),
@@ -567,33 +580,64 @@ internal class SimpleMediaSessionCallback(
                         // one-item timeline. Expose previously played, current, and upcoming tracks with
                         // stable row IDs; for SUGGESTED, anchor on the current row with recent history first.
                         val tracks = carQueueTracks()
-                        val queue = mediaPlayerHandler.queueData.value?.data
-                        val playingRowId = queue?.playingRowId
-                        val currentPos =
-                            playingRowId?.let { id -> tracks.indexOfFirst { it.rowId == id } }
-                                ?: -1
-                        val indices =
-                            if (parentId == CarQueue.SUGGESTED && tracks.isNotEmpty()) {
-                                CarQueue.windowWithHistory(tracks.size, currentPos, pageSize.coerceAtLeast(1), page, historyLead = 2)
-                            } else {
-                                CarQueue.page(tracks.size, page, pageSize)
+                        if (parentId == CarQueue.SUGGESTED && tracks.isEmpty()) {
+                            // Before a queue starts playing, keep Dot 2 useful with recently played songs;
+                            // onSubscribe notifies this root immediately once playback loads a queue.
+                            val limit = pageSize.coerceIn(1, 50)
+                            songRepository
+                                .getAllSongs(limit)
+                                .last()
+                                .sortedByDescending { it.inLibrary }
+                                .take(limit)
+                                .mapIndexed { idx, song -> attachCarArtworkData(song.toMediaItem(RECENT), idx) }
+                        } else {
+                            val queue = mediaPlayerHandler.queueData.value?.data
+                            val playingRowId = queue?.playingRowId
+                            val currentPos =
+                                playingRowId?.let { id -> tracks.indexOfFirst { it.rowId == id } }
+                                    ?: -1
+                            val indices =
+                                if (parentId == CarQueue.SUGGESTED && tracks.isNotEmpty()) {
+                                    CarQueue.windowWithHistory(tracks.size, currentPos, pageSize.coerceAtLeast(1), page, historyLead = 2)
+                                } else {
+                                    CarQueue.page(tracks.size, page, pageSize)
+                                }
+                            indices.mapIndexed { pos, index ->
+                                val track = tracks[index]
+                                val item = track.toMediaItemWithoutPath()
+                                val subtitle = item.mediaMetadata.subtitle?.toString().orEmpty()
+                                val statusLabel =
+                                    when {
+                                        track.rowId == playingRowId ->
+                                            if (subtitle.isNotBlank()) {
+                                                context.getString(R.string.car_now_playing, subtitle)
+                                            } else {
+                                                context.getString(R.string.car_now_playing_plain)
+                                            }
+                                        currentPos >= 0 && index < currentPos ->
+                                            if (subtitle.isNotBlank()) {
+                                                context.getString(R.string.car_previously_played, subtitle)
+                                            } else {
+                                                context.getString(R.string.car_previously_played_plain)
+                                            }
+                                        else -> null
+                                    }
+                                val updated =
+                                    item.buildUpon()
+                                        .setMediaId("${CarQueue.ROOT}/${track.rowId}")
+                                        .setMediaMetadata(
+                                            item.mediaMetadata.buildUpon().apply {
+                                                // Set both subtitle and artist so Android Auto (Coolwalk)
+                                                // and Android Automotive OS (com.android.car.media) both show
+                                                // the "Played:" / "Playing:" status label.
+                                                if (statusLabel != null) {
+                                                    setSubtitle(statusLabel)
+                                                    setArtist(statusLabel)
+                                                }
+                                            }.build(),
+                                        ).build()
+                                attachCarArtworkData(updated, pos)
                             }
-                        indices.map { index ->
-                            val track = tracks[index]
-                            val item = track.toMediaItemWithoutPath()
-                            val subtitle = item.mediaMetadata.subtitle?.toString().orEmpty()
-                            item.buildUpon()
-                                .setMediaId("${CarQueue.ROOT}/${track.rowId}")
-                                .setMediaMetadata(
-                                    item.mediaMetadata.buildUpon().apply {
-                                        when {
-                                            track.rowId == playingRowId ->
-                                                setSubtitle(context.getString(R.string.car_now_playing, subtitle))
-                                            currentPos >= 0 && index < currentPos ->
-                                                setSubtitle(context.getString(R.string.car_previously_played, subtitle))
-                                        }
-                                    }.build(),
-                                ).build()
                         }
                     }
 
@@ -740,6 +784,7 @@ internal class SimpleMediaSessionCallback(
                                                 null
                                             }
                                         }
+                                        ?.mapIndexed { idx, item -> attachCarArtworkData(item, idx) }
                                         ?: emptyList()
                                 } else {
                                     val playlistId = parentId.split("/").getOrNull(3)
@@ -799,9 +844,9 @@ internal class SimpleMediaSessionCallback(
         mediaId: String,
     ): ListenableFuture<LibraryResult<MediaItem>> =
         scope.future(Dispatchers.IO) {
-            if (mediaId == CarQueue.ROOT) {
+            if (mediaId == CarQueue.ROOT || mediaId == CarQueue.SUGGESTED) {
                 return@future LibraryResult.ofItem(
-                    browsableMediaItem(CarQueue.ROOT, context.getString(R.string.car_queue), null, drawableUri(R.drawable.ic_car_queue_music), MediaMetadata.MEDIA_TYPE_PLAYLIST),
+                    browsableMediaItem(mediaId, context.getString(R.string.car_queue), null, drawableUri(R.drawable.ic_car_queue_music), MediaMetadata.MEDIA_TYPE_PLAYLIST),
                     null,
                 )
             }
@@ -1251,6 +1296,50 @@ internal class SimpleMediaSessionCallback(
                 .build(),
         ).build()
 
+    private val carArtworkCache = LruCache<String, ByteArray>(CAR_ARTWORK_CACHE_MAX)
+
+    /**
+     * Loads a tiny JPEG thumbnail (160px, q=75, ~5-8 KB) for the first [CAR_ARTWORK_EMBED_LIMIT]
+     * car browse items so hosts that refuse remote HTTPS artwork URIs (such as Android Automotive
+     * OS Media Center and offline Android Auto cards) still display real album covers without
+     * risking Binder TransactionTooLargeException.
+     */
+    private suspend fun attachCarArtworkData(
+        item: MediaItem,
+        index: Int,
+    ): MediaItem {
+        if (index >= CAR_ARTWORK_EMBED_LIMIT) return item
+        if (item.mediaMetadata.artworkData != null) return item
+        val uri = item.mediaMetadata.artworkUri ?: return item
+        if (uri.scheme != "https" && uri.scheme != "http") return item
+        val key = uri.toString()
+        val bytes =
+            carArtworkCache.get(key) ?: runCatching {
+                val result =
+                    context.imageLoader.execute(
+                        ImageRequest
+                            .Builder(context)
+                            .data(uri)
+                            .size(CAR_ARTWORK_SIZE_PX)
+                            .allowHardware(false)
+                            .build(),
+                    )
+                val bitmap = (result as? SuccessResult)?.image?.toBitmap() ?: return@runCatching null
+                val out = ByteArrayOutputStream()
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 75, out)
+                out.toByteArray().takeIf { it.isNotEmpty() && it.size <= CAR_ARTWORK_MAX_BYTES }
+            }.getOrNull()?.also { carArtworkCache.put(key, it) }
+                ?: return item
+        return item
+            .buildUpon()
+            .setMediaMetadata(
+                item.mediaMetadata
+                    .buildUpon()
+                    .setArtworkData(bytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                    .build(),
+            ).build()
+    }
+
     private fun SongEntity.toMediaItem(path: String) =
         MediaItem
             .Builder()
@@ -1282,6 +1371,7 @@ internal class SimpleMediaSessionCallback(
                         this.thumbnails
                             ?.lastOrNull()
                             ?.url
+                            ?.replace(Regex("([wh])120"), "$1544")
                             ?.toUri(),
                     ).setIsPlayable(true)
                     .setIsBrowsable(false)
@@ -1305,6 +1395,10 @@ internal class SimpleMediaSessionCallback(
         const val SEARCH_DEBOUNCE_MS = 800L
         const val SEARCH_REUSE_MS = 10_000L
         const val MEDIA_SEARCH_SUPPORTED = "android.media.browse.SEARCH_SUPPORTED"
+        private const val CAR_ARTWORK_CACHE_MAX = 40
+        private const val CAR_ARTWORK_EMBED_LIMIT = 12
+        private const val CAR_ARTWORK_SIZE_PX = 160
+        private const val CAR_ARTWORK_MAX_BYTES = 24 * 1024
 
         private val VOICE_FILLER_PREFIXES =
             listOf(

@@ -180,6 +180,39 @@ class Ytmusic {
 
     var onCookieUpdated: ((String) -> Unit)? = null
 
+    /**
+     * Asks Google's web session endpoint to rotate short-lived auth cookies (such as
+     * `__Secure-1PSIDTS` / `__Secure-3PSIDTS`). Safe on all platforms: only updates the stored
+     * cookie when HTTP 200 returns non-empty rotated auth `Set-Cookie` headers, and never clears
+     * or logs cookie values on failure.
+     */
+    suspend fun rotateGoogleCookies(): Boolean {
+        val current = cookie?.takeIf { it.isNotBlank() } ?: return false
+        val parsed = parseCookieString(current)
+        if ("SID" !in parsed && "__Secure-1PSID" !in parsed && "__Secure-3PSID" !in parsed) return false
+        var updated = false
+        val previousCallback = onCookieUpdated
+        val response =
+            runCatching {
+                httpClient.post("https://accounts.google.com/RotateCookies") {
+                    contentType(ContentType.Application.Json)
+                    header("Origin", "https://music.youtube.com")
+                    header("Referer", "https://music.youtube.com/")
+                    header("Cookie", current)
+                    setBody("""[0,"-0000000000000000000"]""")
+                }
+            }.getOrNull() ?: return false
+        if (response.status.value in 200..299) {
+            val rotated = mergeSetCookieHeaders(current, response.headers.getAll(HttpHeaders.SetCookie).orEmpty())
+            if (rotated != null && rotated != current) {
+                cookie = rotated
+                previousCallback?.invoke(rotated)
+                updated = true
+            }
+        }
+        return updated
+    }
+
     private fun applyRotatedCookies(
         host: String,
         setCookies: List<String>,

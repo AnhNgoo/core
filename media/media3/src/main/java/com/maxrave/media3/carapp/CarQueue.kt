@@ -48,4 +48,14 @@ internal object CarQueue {
         val rowId = mediaId.removePrefix("$ROOT/").toLongOrNull()?.takeIf { it != 0L } ?: return null
         return rowIds.indexOf(rowId).takeIf { it >= 0 }
     }
+
+    /**
+     * Decide whether the car queue screen should jump back to page 0 after a queue emission.
+     * Appending endless-radio tracks at the tail must NOT reset the page the driver is browsing.
+     */
+    fun shouldResetPage(previousTrackIds: List<String>, nextTrackIds: List<String>): Boolean {
+        if (previousTrackIds.isEmpty() || nextTrackIds.isEmpty()) return previousTrackIds != nextTrackIds
+        if (nextTrackIds.size < previousTrackIds.size) return true
+        return nextTrackIds.take(previousTrackIds.size) != previousTrackIds
+    }
 }

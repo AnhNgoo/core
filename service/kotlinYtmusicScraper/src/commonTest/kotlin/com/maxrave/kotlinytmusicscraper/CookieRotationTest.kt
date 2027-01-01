@@ -1,12 +1,46 @@
 package com.maxrave.kotlinytmusicscraper
 
+import com.maxrave.kotlinytmusicscraper.models.response.AccountMenuResponse
 import com.maxrave.kotlinytmusicscraper.utils.mergeSetCookieHeaders
+import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 class CookieRotationTest {
+    @Test
+    fun accountMenuDecodesWithoutChannelHandle() {
+        val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
+        val payload =
+            """
+            {
+              "actions": [
+                {
+                  "openPopupAction": {
+                    "popup": {
+                      "multiPageMenuRenderer": {
+                        "header": {
+                          "activeAccountHeaderRenderer": {
+                            "accountName": { "runs": [{ "text": "Personal User", "navigationEndpoint": null }] },
+                            "accountPhoto": { "thumbnails": [{ "url": "https://example.com/a.jpg", "width": 88, "height": 88 }] }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+            """.trimIndent()
+        val info =
+            json.decodeFromString<AccountMenuResponse>(payload)
+                .actions.first()
+                .openPopupAction.popup.multiPageMenuRenderer.header!!
+                .activeAccountHeaderRenderer.toAccountInfo()
+        assertEquals("Personal User", info.name)
+        assertEquals("", info.email)
+    }
     @Test
     fun mergesRotatedSessionCookiesAndPreservesExistingOnes() {
         val current = "SAPISID=abc; __Secure-1PSIDTS=old-ts; SIDCC=old-cc; CUSTOM=keep"

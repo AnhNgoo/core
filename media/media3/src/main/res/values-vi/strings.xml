@@ -32,7 +32,9 @@
     <string name="car_queue_previous">Trang trước</string>
     <string name="car_queue_next">Trang sau</string>
     <string name="car_now_playing">Đang phát: %1$s</string>
+    <string name="car_now_playing_plain">Đang phát</string>
     <string name="car_previously_played">Đã phát: %1$s</string>
+    <string name="car_previously_played_plain">Đã phát</string>
     <string name="pinned">Đã ghim</string>
     <string name="quick_add">Thêm nhanh</string>
     <string name="quick_add_done">Đã thêm vào %1$s</string>
